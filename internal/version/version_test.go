@@ -1,6 +1,10 @@
 package version
 
-import "testing"
+import (
+	"testing"
+
+	_ "github.com/ryanphan07/zugzwang/internal/testflag" // defines -update
+)
 
 func TestString(t *testing.T) {
 	tests := []struct {

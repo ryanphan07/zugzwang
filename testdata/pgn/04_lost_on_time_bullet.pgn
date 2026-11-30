@@ -1,0 +1,20 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/fxGame04"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_fir"]
+[Black "zzfx_ginkgo"]
+[Result "0-1"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:04:07"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+[WhiteRatingDiff "-8"]
+[BlackRatingDiff "+5"]
+[TimeControl "60+0"]
+[ECO "B90"]
+[Opening "Sicilian Defense: Najdorf Variation"]
+[Termination "Time forfeit"]
+
+1. e4 { [%clk 0:01:00] } 1... c5 { [%clk 0:01:00] } 2. Nf3 { [%clk 0:00:45] } 2... d6 { [%clk 0:00:58] } 3. d4 { [%clk 0:00:30] } 3... cxd4 { [%clk 0:00:56] } 4. Nxd4 { [%clk 0:00:06] } 4... Nf6 { [%clk 0:00:55] } 5. Nc3 { [%clk 0:00:05] } 5... a6 { [%clk 0:00:54] } 0-1
+

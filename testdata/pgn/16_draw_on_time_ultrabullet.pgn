@@ -1,0 +1,18 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/fxGame16"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_ebony"]
+[Black "zzfx_filbert"]
+[Result "1/2-1/2"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:16:07"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+[TimeControl "15+0"]
+[ECO "C00"]
+[Opening "French Defense"]
+[Termination "Time forfeit"]
+
+1. e3 { [%clk 0:00:15] } 1... e6 { [%clk 0:00:15] } 2. Qe2 { [%clk 0:00:08] } 2... Qe7 { [%clk 0:00:01] } 1/2-1/2
+

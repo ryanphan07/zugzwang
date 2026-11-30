@@ -1,0 +1,18 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/fxGame06"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_juniper"]
+[Black "zzfx_larch"]
+[Result "1-0"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:06:07"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+[TimeControl "300+0"]
+[ECO "D00"]
+[Opening "Queen's Pawn Game"]
+[Termination "Abandoned"]
+
+1. d4 { [%clk 0:05:00] } 1... d5 { [%clk 0:05:00] } 1-0
+

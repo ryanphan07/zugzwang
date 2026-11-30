@@ -1,0 +1,18 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/fxGame03"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_dogwood"]
+[Black "zzfx_elm"]
+[Result "1/2-1/2"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:03:07"]
+[WhiteElo "2010"]
+[BlackElo "1995"]
+[TimeControl "1800+0"]
+[ECO "A05"]
+[Opening "Zukertort Opening"]
+[Termination "Normal"]
+
+1. Nf3 { [%clk 0:30:00] } 1... Nf6 { [%clk 0:30:00] } 2. Ng1 { [%clk 0:29:50] } 2... Ng8 { [%clk 0:29:48] } 3. Nf3 { [%clk 0:29:42] } 3... Nf6 { [%clk 0:29:39] } 4. Ng1 { [%clk 0:29:30] } 4... Ng8 { [%clk 0:29:25] } 5. Nf3 { [%clk 0:29:21] } 5... Nf6 { [%clk 0:29:10] } 1/2-1/2
+

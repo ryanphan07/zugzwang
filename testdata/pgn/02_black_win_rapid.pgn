@@ -1,0 +1,20 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/fxGame02"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_cedar"]
+[Black "ZZFX_ALDER"]
+[Result "0-1"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:02:07"]
+[WhiteElo "1710"]
+[BlackElo "1688"]
+[WhiteRatingDiff "-5"]
+[BlackRatingDiff "+7"]
+[TimeControl "600+5"]
+[ECO "A52"]
+[Opening "Indian Defense: Budapest Defense"]
+[Termination "Normal"]
+
+1. d4 { [%clk 0:10:00] } 1... Nf6 { [%clk 0:10:00] } 2. c4 { [%clk 0:09:50] } 2... e5 { [%clk 0:09:55] } 3. dxe5 { [%clk 0:09:20] } 3... Ng4 { [%clk 0:09:48] } 4. Bf4 { [%clk 0:08:20] } 4... Nc6 { [%clk 0:09:40] } 5. Nf3 { [%clk 0:07:30] } 5... Bb4+ { [%clk 0:09:31] } 6. Nc3 { [%clk 0:06:20] } 6... Qe7 { [%clk 0:09:20] } 0-1
+

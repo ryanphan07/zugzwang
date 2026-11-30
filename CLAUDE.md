@@ -12,7 +12,7 @@ Context is cleared after every session. Anything not written into the repo is lo
 - main is protected: all changes go through a PR. Branch names: `z<phase>-s<NN>-<slug>` (for example `z1-s01-scaffold`) or `qt-<slug>` for a quick task.
 
 ## Current phase
-Z1 (parser and research plan, D1-D16): not started. Z1 builds the Lichess PGN parser, the pre-registered analysis plan, local PySpark on a few days of games, and readers for Ryan's own Chess.com and Lichess history. Nothing runs on AWS yet; the AWS account is created only when Z2 starts (D8).
+Z1 (parser and research plan, D1-D16): in progress (docs/STATUS.md). Z1 builds the Lichess PGN parser, the pre-registered analysis plan, local PySpark on a few days of games, and readers for Ryan's own Chess.com and Lichess history. Nothing runs on AWS yet; the AWS account is created only when Z2 starts (D8).
 Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, nudges); Z4 load tests, launch and write-up.
 Not yet in scope: anything on AWS, Kafka, sign-in, nudges, Stockfish, any frontend beyond Go templates (D12).
 
@@ -39,8 +39,12 @@ Go 1.24 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 hos
 make lint            # gofmt check + go vet
 make test            # go test -race ./...
 make check           # lint then test; the gate before every commit
+make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL)
+make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT)
+go test ./internal/... -update          # rewrite testdata/golden/; every internal test package imports internal/testflag
 ```
-Targets added later (each arrives with the session that builds it; update this list then): `make sample DAYS=n MONTH=YYYY-MM` (stream a bounded slice of a Lichess monthly file into data/), `make parse`, `make my-history` (Ryan's two accounts only), `make spark-local`, `make reconcile`.
+`make sample` and `make parse` read `.env` through `internal/config`; variables already set win.
+Targets added later (each arrives with the session that builds it; update this list then): `make my-history` (Ryan's two accounts only), `make spark-local`, `make reconcile`.
 
 ## Burst plan
 One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's job-search plan: Z1 Burst 2, Z2 Burst 3, Z3 Burst 4, Z4 Burst 5.

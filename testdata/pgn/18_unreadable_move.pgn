@@ -1,0 +1,18 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/fxGame18"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_ilex"]
+[Black "zzfx_jacaranda"]
+[Result "1-0"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:18:07"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+[TimeControl "300+0"]
+[ECO "C50"]
+[Opening "Italian Game"]
+[Termination "Normal"]
+
+1. e4 { [%clk 0:05:00] } 1... zzfx_jacaranda { [%clk 0:05:00] } 1-0
+
