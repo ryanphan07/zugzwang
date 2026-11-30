@@ -1,0 +1,35 @@
+# Data and secrets (see CLAUDE.md, Data and account rules)
+data/
+.env
+.env.*
+!.env.example
+*.pgn
+*.pgn.zst
+*.parquet
+!testdata/**/*.pgn
+!testdata/**/*.parquet
+
+# Build output
+bin/
+
+# Go
+*.test
+coverage.out
+
+# Python (spark/)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+# Local tooling
+.serena/

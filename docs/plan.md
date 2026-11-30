@@ -1,0 +1,60 @@
+# Plan of record
+
+The full planning doc lives in Ryan's job-search plan (Project 3: Zugzwang tab). This file is the repo's copy of what matters for building. Decisions behind each choice are in `docs/decisions.md`; measured numbers go only in `METRICS.md`.
+
+## What it does
+- **Measures tilt at scale.** Spark over Lichess's open game database asks whether players score below their rating-expected result after a losing streak or an instant requeue.
+- **Finds which losses tilt.** Losses are typed as blunder, time trouble, cheeky opening or trap, humiliation, or plain (D14), and the next game after each type is compared with the next game after a plain loss.
+- **Builds personal profiles** from a signed-in player's full Chess.com and Lichess history, shrunk toward their cohort's curve when they have few games.
+- **Nudges between games** on the live page and through ntfy when a player's own data says the next game will likely go badly (D10, D13).
+- **Publishes the findings** on a public page.
+
+## Data
+| Part | Lichess | Chess.com |
+| --- | --- | --- |
+| Population research | Monthly CC0 PGN files from database.lichess.org; Hugging Face Parquet copy as a count cross-check | None (no bulk database) |
+| Personal history | After sign-in (OAuth with PKCE) | Public monthly archives; other players need Chess.com OAuth sign-in (application pending) |
+| Live nudges | Per-player event stream | Only if the Z3 delay test passes (D11) |
+
+Ryan's accounts (the only real accounts a session may read): Chess.com `idkanamechess`, Lichess `BobbyFisher12`.
+
+## Architecture
+Batch lane, once per month: PGN parser (Go, ECS task) → S3 Parquet by month and time control → Stockfish on Lambda for sampled losses → PySpark on Glue (sessions, expected scores, residuals, loss types, curves) → S3 results, Athena, cohort curves in Postgres.
+Live lane: Lichess event streams and Chess.com polling → ingestor (Go) → Kafka topic keyed by player → session tracker (Go, in-memory state with snapshots) → notifier (live page via SSE, ntfy). A replayer feeds a real historical month into Kafka at a chosen speed for load tests. Go API serves profiles, curves and findings behind CloudFront.
+
+## Phases
+Your manual minutes are per phase; sessions are Claude Code sessions, one PR each.
+
+### Z1 — Parser and research plan (about 3 sessions; 25 min of Ryan's time)
+1. Lichess parser: `make sample` streams a bounded slice of a monthly file; the Go parser (streaming zstd, worker pool) writes one Parquet row per player-game, bots dropped; golden-file tests.
+2. Analysis plan and local PySpark: `docs/analysis-plan.md` committed; sessions, expected scores, residuals, requeue gaps, and the engine-free loss types (time trouble, cheeky openings); pytest on synthetic sessions.
+3. Personal history and dry run: readers for Ryan's Chess.com archives and Lichess games; per-day counts reconciled against Lichess's Hugging Face copy; dry run on a few days of Lichess games and on Ryan's history (private, exploratory).
+Gate: parser counts match exactly; plan committed before any full-month run. Ryan: approve the plan (15 min), submit Chess.com's OAuth application (10 min).
+
+### Z2 — AWS, the full-scale finding and engine checks (about 4 sessions; 20 min)
+1. Terraform foundation: remote state, VPC without NAT, S3, ECR, IAM, GitHub OIDC, budget alarms; plan on PR, apply on merge after approval.
+2. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables.
+3. Engine checks on Lambda: measure one check's cost, size the sample, run it and Ryan's losses, join labels in Glue.
+4. Holdout confirmation and a draft findings page.
+Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).
+
+### Z3 — The live lane (about 4 sessions; 1 h)
+1. Sign-in and profiles (Lichess now, Chess.com after approval), history imports, shrunk personal profiles.
+2. Stream: ingestor, Kafka, session tracker, notifier (page + ntfy); crash test (no nudge lost or sent twice).
+3. Chess.com delay test with a rule set in advance (most games within 2 minutes → live nudges).
+4. Deploy on one EC2 host behind CloudFront; Grafana; alarms; rebuild test; runbook.
+Gate: game-end-to-nudge latency recorded; Chess.com delay measured; from-scratch rebuild passes. Ryan: sign in on both sites, one Lichess session with nudges (45 min), a few Chess.com games (10 min), confirm the alarm email.
+
+### Z4 — Load, launch and write-up (about 3 sessions; 30 min)
+1. Replay a real month through Kafka at rising speeds until lag grows; k6 against targets set in advance; one pprof fix.
+2. Launch: findings page live; drafts for Lichess's community blog, a Chess.com blog post, r/chess and r/dataisbeautiful (checked against self-promotion rules).
+3. Wrap-up: README, demo recording, METRICS exported, teardown before credits run low, experience-bank block.
+
+## Resume targets
+Templates only: every bracket is filled from METRICS.md after measurement, never before.
+- Built Zugzwang, a Go and Kafka service that follows signed-in chess players' games and nudges them between games at a tilt threshold measured from [N]M real games; deployed on AWS (ECS, EC2, S3, Lambda) with Terraform
+- Processed [N]M Lichess games ([X] GB of compressed PGN) with a concurrent Go parser and PySpark on AWS Glue, sessionizing play and scoring every game against its rating-expected result
+- Tested two pre-registered tilt hypotheses with player-level bootstrap intervals and confirmed them on a held-out month: [finding] (95% CI [a, b])
+- Classified [N]k losses as blunders, time trouble, traps or drawn-out "humiliation" with Stockfish fanned out on AWS Lambda, and found [type] cost the most in the next game
+- Replayed a month of real games through Kafka at [N]x speed ([N]k events/s, max lag [X] s), keying by player so each consumer owns its players' session state
+- Load-tested the Go API with k6 at [N] requests/s (p95 [X] ms); [N] players signed in during the launch window

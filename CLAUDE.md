@@ -1,0 +1,125 @@
+# Zugzwang
+
+Chess tilt research and a live nudge service: Spark over Lichess's open game database measures whether players score below their rating-expected result after losses, which kinds of losses do it (blunders, time trouble, cheeky openings and traps, "humiliation"), and when to stop. Signed-in Chess.com and Lichess players get a personal tilt profile and a nudge between games. Go services, Kafka, PostgreSQL, S3 + Parquet, PySpark on AWS Glue, Stockfish on AWS Lambda, all on AWS through Terraform. Resume project for Ryan Phan (new-grad SWE / data eng). Planning happens in a separate claude.ai project; this file is what you need to work in the repo. The plan of record is `docs/plan.md`.
+
+## Every session
+Context is cleared after every session. Anything not written into the repo is lost, so write it down.
+1. Read `docs/STATUS.md` (where things stand) and skim `docs/decisions.md` (why things are the way they are).
+2. Ryan pastes a session brief. Do that task only.
+
+## Git and CI
+- Claude Code never merges PRs, never pushes to main and never force-pushes; Ryan merges after review. If a check fails for an infrastructure reason, re-run it or push an empty commit.
+- main is protected: all changes go through a PR. Branch names: `z<phase>-s<NN>-<slug>` (for example `z1-s01-scaffold`) or `qt-<slug>` for a quick task.
+
+## Current phase
+Z1 (parser and research plan, D1-D16): not started. Z1 builds the Lichess PGN parser, the pre-registered analysis plan, local PySpark on a few days of games, and readers for Ryan's own Chess.com and Lichess history. Nothing runs on AWS yet; the AWS account is created only when Z2 starts (D8).
+Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, nudges); Z4 load tests, launch and write-up.
+Not yet in scope: anything on AWS, Kafka, sign-in, nudges, Stockfish, any frontend beyond Go templates (D12).
+
+## Data and account rules (hard requirements)
+- Population data is Lichess's open database (CC0). Never download a full monthly file in a session: use `make sample` (bounded by days, streamed, stops early) or committed fixtures. Raw downloads live under `data/`, which is git-ignored; never commit anything under it.
+- Fixtures are small and committed under `testdata/`. Lichess fixtures may be real CC0 games with player names replaced by synthetic ones; Chess.com fixtures are synthetic, built to match its documented JSON and PGN shape. Never commit real Chess.com game data.
+- Personal data (D10): a personal profile exists only for a player who signed in. The only real accounts you may read are Ryan's own: Chess.com `idkanamechess` and Lichess `BobbyFisher12`, through make targets only. Never look up, store or print another named player's games, ratings or results outside an aggregate. Population outputs are aggregates; no output, page or log names a player.
+- API etiquette (D2, D11): every call to Chess.com or Lichess goes through `internal/sources`, one request at a time, with a User-Agent naming the project and the contact email from `ZZ_CONTACT_EMAIL`. On a 429, wait 60 seconds before the next request; never retry in parallel. Never call undocumented endpoints. Tests and CI never call either API; they use recorded fixtures.
+- Every page and the README say Zugzwang is not affiliated with Chess.com or Lichess (D10).
+- Nudges come only between games, never while a game is in progress (D10).
+- Secrets (OAuth client secrets, user tokens, the ntfy topic, AWS credentials) live in `.env` (git-ignored) or, on AWS, in SSM Parameter Store. Never print, log or commit them. Logs carry counts, IDs, durations and hashes, never tokens.
+
+## AWS rules (from Z2 on)
+- The account is on the AWS free plan (D8). Every resource is in Terraform; nothing is created by hand or by the CLI.
+- Never run `terraform apply`, `terraform destroy`, or any `aws` command that creates, changes or deletes a resource. You may run `terraform fmt`, `validate` and `plan`. Applies run in GitHub Actions after Ryan approves the environment.
+- Never read `~/.aws/` or print credentials.
+- No resource that costs money unless `docs/budget.md` lists it with an estimate. Never add a NAT gateway, MSK, EKS, EMR, Kinesis or RDS without a decisions entry that supersedes D4, D5 or D7.
+
+## Stack
+Go 1.24 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 host on AWS, D7), Kafka in KRaft mode (from Z3, D4), Parquet on S3, PySpark (local in Docker in Z1, AWS Glue from Z2, D5) with uv for the Python side, Stockfish on AWS Lambda (Z2, D6), Terraform, GitHub Actions, Prometheus + Grafana, k6. Pages are Go templates with Server-Sent Events, no frontend framework (D12). Nudges go to the live page and ntfy (D13).
+
+## Commands
+```
+make lint            # gofmt check + go vet
+make test            # go test -race ./...
+make check           # lint then test; the gate before every commit
+```
+Targets added later (each arrives with the session that builds it; update this list then): `make sample DAYS=n MONTH=YYYY-MM` (stream a bounded slice of a Lichess monthly file into data/), `make parse`, `make my-history` (Ryan's two accounts only), `make spark-local`, `make reconcile`.
+
+## Burst plan
+One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's job-search plan: Z1 Burst 2, Z2 Burst 3, Z3 Burst 4, Z4 Burst 5.
+- Z1: S1 Lichess sample and parser; S2 analysis plan and local PySpark; S3 Chess.com and Lichess history readers, Hugging Face count reconciliation, dry run on a few days of games and on Ryan's history.
+- Z2: foundation Terraform; discovery month on Glue; engine checks on Lambda; holdout confirmation.
+- Z3: sign-in and profiles; stream and session tracker; Chess.com delay test; deploy.
+- Z4: replay and load tests; launch; wrap-up and teardown.
+
+## Conventions
+- Layout: `cmd/<binary>/` holds thin mains; logic lives in `internal/<package>/` and is testable without network, Docker or AWS. Python (PySpark jobs) lives in `spark/` with its own `pyproject.toml`.
+- Every new behavior gets a test. Table-driven Go tests; golden files for parser output under `testdata/`. Parser fixtures cover edge cases deliberately (no clocks, abandoned games, variants, bots, odd headers, both sites' formats).
+- Concurrency is bounded and cancellable: every goroutine has an owner, every loop watches `context.Context`, and `go test -race` passes.
+- Ingestion is idempotent: re-running on the same input adds 0 rows (the game key design goes in decisions.md).
+- Config comes from env through `internal/config`, never hardcoded. `.env.example` lists every variable with a safe default.
+- Small diffs. Prefer the standard library and boring, widely used modules; justify any new dependency in decisions.md.
+
+## Workflow rules
+- Commit only after `make check` exits 0, chained with `&&`; never chain a commit after tests with `;`.
+- If a permission check or the auto mode classifier denies a tool call, do not make the same change by another route (another tool, split edits, a script). Stop that change, record what was denied and why it was needed under Deviations from brief, and continue only with work that does not depend on it.
+
+## Tooling
+- RTK rewrites Bash commands to compress their output. When you need full output (a failing test, a file:line for STATUS.md Open issues), rerun with `rtk bypass <cmd>`. Never use any tool to reach paths the deny rules block.
+- LSP (gopls) diagnostics are hints; `make check` is the gate. Don't change code only to satisfy a diagnostic `make check` doesn't report; list notable ones under Open issues.
+- Skills never override this file. Tests, the data and account rules, the AWS rules, the STATUS.md format and the stop-and-ask triggers win over any skill's guidance. Don't add tool-branded markers to code; record deferred shortcuts under Deviations from brief or Open issues in STATUS.md.
+
+## Session rules
+
+### Briefs and deviations
+- Session briefs are written in a planning chat that cannot see this repo. File names, paths, and helper names in a brief may be wrong.
+- For factual mismatches, adapt minimally and record each one under "Deviations from brief" in docs/STATUS.md.
+- Stop and ask (end the session without opening a PR and state the question) only if:
+  1. the brief doesn't answer a design question;
+  2. a change would alter a stored schema (Parquet, Postgres, Kafka message), an HTTP route shape, or a make-target interface beyond what the brief specifies;
+  3. you would delete files the brief didn't mention;
+  4. a change would touch .claude/settings.json, the data and account rules, the AWS rules, or the pre-registered analysis plan (`docs/analysis-plan.md`, once committed) beyond what the brief specifies;
+  5. the acceptance criteria can't be met as written;
+  6. the brief conflicts with a decision in docs/decisions.md or with a constraint recorded in docs/STATUS.md (choosing a different task than Suggested next session is not a conflict), or expands scope beyond the current phase, unless the brief explicitly says it supersedes that decision or expands scope.
+- Otherwise, don't wait for plan approval: state a plan in 10 lines or fewer and proceed.
+- When docs and code disagree, the code and test runs win. Fix the doc.
+
+### Pre-registration
+- `docs/analysis-plan.md` fixes definitions, hypotheses, thresholds and the holdout month before any full-month run. Once Ryan approves it, it changes only through a new decisions entry that says what changed and why, written before the run it affects. Never tune a threshold after seeing a full-month or holdout result.
+
+### Testing
+- Mock only external boundaries (Chess.com and Lichess HTTP, AWS, Stockfish, ntfy). Never mock the logic under test. HTTP sources are tested against `httptest` servers that replay recorded fixtures.
+
+### Session end (in this order)
+1. Stop any containers or processes you started.
+2. Overwrite docs/STATUS.md in the format below.
+3. Append new decisions to docs/decisions.md.
+4. Run `make check`, then create a branch, commit, push, and open a PR with gh. If the brief says to update an existing PR, push to that PR's branch instead of opening a new one. Every PR body includes a "How this works" section: at most 15 lines per part, with the data flow in 2-3 lines, the key functions as file:line with one line each on what and why, and the 3-5 lines Ryan should be able to walk through in an interview.
+Run the end-of-session git and gh steps as separate commands (git switch -c, git add, git commit, git push, gh pr create), never chained with && or ;. If a command is denied, stop and report it; do not retry it another way.
+   Write the PR body to a file under /tmp with the Write tool and run `gh pr create --title "..." --body-file <that file>`; never build a command with command substitution or a heredoc.
+5. After gh pr create, run `gh pr checks <PR number> --watch`. If any job fails, read its log with `gh run view <run id> --log-failed`, fix the root cause, commit, and push to the same branch, then watch again. Stop after 2 fix attempts and report what is still failing under Open issues in docs/STATUS.md. Never remove, skip or weaken a CI step or assertion to make CI pass.
+6. When the session has a step for Ryan (an approval, a sign-in, a game to play, a command to run), the PR body includes the "Run in your terminal" or "Your steps" block verbatim (the same block that ends your reply).
+
+### docs/STATUS.md format (overwrite every session, max 40 lines)
+Sections, in this order:
+- Phase & state (1-2 lines, plus the phase checklist)
+- Done this session (grouped by file)
+- Deviations from brief (or "none")
+- Checks: lint, tests, each with pass/fail and count, plus any other value measured this session with its exact source
+- Not verified: what Ryan should run or check
+- Open issues (file:line) and open questions for planning
+- Suggested next session
+
+Done and Deviations cover this session only. Open issues and questions carry forward until resolved; when one is resolved, say so once under Done, then drop it.
+
+### Numbers and decisions
+- Measured numbers (test counts, game and row counts, runtimes, throughput, latency, cost, eval and research results) appear only in METRICS.md and the current docs/STATUS.md. Other docs, including this file, link to METRICS.md instead of stating numbers.
+- Cite a PR-branch commit as <sha> (PR #n).
+- Every METRICS.md row has a date and commit SHA, plus the dataset month and engine version for research results. Add new rows; never edit or delete an existing row. Never round up or estimate.
+- docs/decisions.md is append-only. Each entry has an ID and date in its header ("## D<n> — <YYYY-MM-DD> — <title>") and Decision / Alternative / Why / Tradeoff lines. To revise a decision, add a new entry that says "Supersedes D<n>"; never edit an old entry.
+
+## Working with Ryan
+- He must be able to explain every line in an interview. After each change, briefly explain the why and the tradeoffs.
+- Claude Code implements all code. Ryan reviews every diff closely enough to explain each line, so end each session with a short explanation of the key design choices.
+- His hands-on time is the scarce resource. Batch anything he must do into one "Your steps" block at the end of the reply, with exact commands and minutes estimated.
+
+## Working agreement
+- **Environment:** Ryan uses WSL Ubuntu with zsh and Docker Desktop. The repo lives in the WSL filesystem (`~/zugzwang`), not under `/mnt/c`.
+- **Real runs:** reads of Ryan's own accounts and bounded Lichess samples may run in a session through make targets. Anything that needs his sign-in, his phone, an AWS approval or a chess game is his: end the reply with a "Your steps" block.
