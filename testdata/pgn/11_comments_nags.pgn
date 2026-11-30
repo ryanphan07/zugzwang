@@ -1,0 +1,20 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/game/fxGame11"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_upas"]
+[Black "zzfx_viburnum"]
+[Result "1-0"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:11:07"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+[TimeControl "180+0"]
+[ECO "C50"]
+[Opening "Italian Game"]
+[Termination "Normal"]
+
+1. e4 { [%eval 0.17] [%clk 0:03:00] } 1... g5?! { (0.17 → 1.2) Inaccuracy. d5 was best. } { [%eval 1.2] [%clk 0:03:00] } 2. d4 $1 { [%clk 0:02:58] } ( 2. Nc3 { [%clk 0:00:01] } 2... h6 ) 2... f6?? { [%eval #1] [%clk 0:02:50] } ; a comment to the end of the line
+3.Qh5# { a comment broken before a bracket
+[%clk 0:02:57] } 1-0
+

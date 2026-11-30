@@ -1,0 +1,151 @@
+// Package parquetout writes rows to a directory of Parquet files. A run's files
+// appear only on Commit and replace the previous run's, so rerunning on the same
+// input adds no rows and a failed run changes nothing.
+package parquetout
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"github.com/parquet-go/parquet-go"
+
+	"github.com/ryanphan07/zugzwang/internal/features"
+)
+
+const (
+	// DefaultRowsPerFile is where a new part file starts.
+	DefaultRowsPerFile = 1_000_000
+	rowsPerGroup       = 200_000 // bounds the writer's memory
+	batchRows          = 1024
+	partPattern        = "part-*.parquet"
+)
+
+// Writer is not safe for concurrent use. Call Commit on success and Abort
+// (a no-op after Commit) otherwise.
+type Writer struct {
+	dir     string
+	perFile int
+	file    *os.File
+	pw      *parquet.GenericWriter[features.Row]
+	batch   []features.Row
+	inFile  int      // rows already in, or batched for, the open file
+	temps   []string // finished and open temporary files, in order
+}
+
+// New creates dir if needed. rowsPerFile <= 0 means DefaultRowsPerFile.
+func New(dir string, rowsPerFile int) (*Writer, error) {
+	if rowsPerFile <= 0 {
+		rowsPerFile = DefaultRowsPerFile
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create output directory: %w", err)
+	}
+	return &Writer{dir: dir, perFile: rowsPerFile}, nil
+}
+
+// Write adds rows, starting new part files as they fill.
+func (w *Writer) Write(rows []features.Row) error {
+	for _, r := range rows {
+		if w.file != nil && w.inFile == w.perFile {
+			if err := w.closeFile(); err != nil {
+				return err
+			}
+		}
+		if w.file == nil {
+			if err := w.openFile(); err != nil {
+				return err
+			}
+		}
+		w.batch = append(w.batch, r)
+		w.inFile++
+		if len(w.batch) >= batchRows {
+			if err := w.flush(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Commit finishes the last file, removes earlier part files from the directory
+// and gives this run's files their final names. With no rows it writes one empty
+// file, so the output is still a readable dataset.
+func (w *Writer) Commit() error {
+	if w.file == nil && len(w.temps) == 0 {
+		if err := w.openFile(); err != nil {
+			return err
+		}
+	}
+	if w.file != nil {
+		if err := w.closeFile(); err != nil {
+			return err
+		}
+	}
+	// shortcut: a crash during this swap leaves partial output (rerun fixes it);
+	// swap whole directories if another job ever reads while a parse runs.
+	old, err := filepath.Glob(filepath.Join(w.dir, partPattern))
+	if err != nil {
+		return err
+	}
+	for _, path := range old {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove earlier output: %w", err)
+		}
+	}
+	for i, temp := range w.temps {
+		if err := os.Rename(temp, filepath.Join(w.dir, partName(i))); err != nil {
+			return fmt.Errorf("publish output: %w", err)
+		}
+	}
+	w.temps = nil
+	return nil
+}
+
+// Abort discards everything this run wrote.
+func (w *Writer) Abort() {
+	if w.file != nil {
+		w.file.Close()
+		w.file = nil
+	}
+	for _, temp := range w.temps {
+		os.Remove(temp)
+	}
+	w.temps = nil
+}
+
+func partName(i int) string { return fmt.Sprintf("part-%05d.parquet", i) }
+
+func (w *Writer) openFile() error {
+	// The leading dot hides unfinished files from Spark.
+	temp := filepath.Join(w.dir, "."+partName(len(w.temps))+".tmp")
+	f, err := os.Create(temp)
+	if err != nil {
+		return fmt.Errorf("create output file: %w", err)
+	}
+	w.file, w.inFile = f, 0
+	w.temps = append(w.temps, temp)
+	w.pw = parquet.NewGenericWriter[features.Row](f,
+		parquet.Compression(&parquet.Zstd),
+		parquet.MaxRowsPerRowGroup(rowsPerGroup))
+	return nil
+}
+
+func (w *Writer) flush() error {
+	if _, err := w.pw.Write(w.batch); err != nil {
+		return fmt.Errorf("write rows: %w", err)
+	}
+	w.batch = w.batch[:0]
+	return nil
+}
+
+func (w *Writer) closeFile() error {
+	err := w.flush()
+	err = errors.Join(err, w.pw.Close(), w.file.Close())
+	w.file = nil
+	if err != nil {
+		return fmt.Errorf("finish output file: %w", err)
+	}
+	return nil
+}

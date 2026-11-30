@@ -1,0 +1,18 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/game/fxGame12"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_walnut"]
+[Black "zzfx_xylosma"]
+[Result "1-0"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:12:07"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+[TimeControl "180+0"]
+[ECO "A00"]
+[Opening "Kadas Opening"]
+[Termination "Normal"]
+
+1. h4 { [%clk 0:03:00] } 1... g5 { [%clk 0:03:00] } 2. hxg5 { [%clk 0:02:58] } 2... Nf6 { [%clk 0:02:56] } 3. gxf6 { [%clk 0:02:55] } 3... Bg7 { [%clk 0:02:50] } 4. fxg7 { [%clk 0:02:53] } 4... Nc6 { [%clk 0:02:40] } 5. gxh8=Q+ { [%clk 0:02:51] } 1-0
+

@@ -1,0 +1,18 @@
+[Termination "Normal"]
+[ECO "A00"]
+[BlackElo "1520"]
+[Black "zzfx_teak"]
+[TimeControl "120+1"]
+[UTCTime "00:10:07"]
+[Annotator "lichess.org"]
+[Opening "Barnes Opening: Fool's Mate"]
+[WhiteTitle "FM"]
+[Result "0-1"]
+[WhiteElo "1500"]
+[White "zzfx_spruce"]
+[UTCDate "2026.10.01"]
+[Site "https://lichess.org/game/fxGame10"]
+[Event "Rated Blitz game"]
+
+1. f3 { [%clk 0:02:00] } 1... e5 { [%clk 0:02:00] } 2. g4 { [%clk 0:01:58] } 2... Qh4# { [%clk 0:01:59] } 0-1
+

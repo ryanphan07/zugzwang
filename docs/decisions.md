@@ -95,3 +95,33 @@ Decision: develop in WSL Ubuntu (zsh, Docker Desktop) with the repo at `~/zugzwa
 Alternative: native Windows PowerShell as in Maneframe.
 Why: Go, Docker, Spark and Terraform tooling are Linux-first, and GC Wrapped already runs this way.
 Tradeoff: files are reached from Windows through `\\wsl$`.
+
+## D17 — 2026-11-30 — Player keys are salted hashes; usernames stop at the parser
+Decision: player_key and opponent_key are hex sha256 of ZZ_PLAYER_SALT followed by the lowercased username, with nothing between them (features.PlayerKey). Usernames never reach Parquet, logs or error messages; parse errors name a game ID, a game number and a header tag, never a value. The raw sample under data/raw/ is Lichess's PGN and still holds names.
+Alternative: store usernames and hash later in Spark; HMAC-SHA256.
+Why: nothing downstream needs a name, so the safest place to remove it is the first step. Lowercasing matches the sites' case-insensitive usernames, so a signed-in player's history gets the same key.
+Tradeoff: changing or losing the salt breaks joins with earlier output. Anyone holding the salt can test a guessed username, so the salt is a secret and keyed rows are still personal data.
+
+## D18 — 2026-11-30 — github.com/klauspost/compress for zstd
+Decision: stream zstd with github.com/klauspost/compress/zstd.
+Alternative: pipe through the zstd command; cgo bindings (DataDog/zstd).
+Why: Go's standard library has no public zstd package; this one is pure Go, streams, and is widely used, so builds need no system library.
+Tradeoff: a third-party dependency; its newest releases need a newer Go than the project's 1.24, so it is held at v1.19.2.
+
+## D19 — 2026-11-30 — github.com/parquet-go/parquet-go for Parquet, v0.25.1
+Decision: write Parquet with parquet-go v0.25.1: zstd compression, row groups of at most 200,000 rows, part files of 1,000,000 rows, schema taken from the features.Row struct.
+Alternative: Apache Arrow Go; write CSV and convert in Spark.
+Why: typed generic writer, pure Go, small. v0.25.1 is the newest release that keeps go.mod at Go 1.24 (later ones require 1.24.9 or newer).
+Tradeoff: an older release; it brings indirect modules (brotli, uuid, lz4, x/sys). Revisit when the Go version moves.
+
+## D20 — 2026-11-30 — Row key is (game_id, color); a parse replaces its output directory
+Decision: game_id is the 8-character suffix of the Lichess Site header and a row is keyed by (game_id, color). The parser keeps input order, writes hidden temporary files, and on success removes earlier part-*.parquet files in OUT and renames the new ones; a failed run leaves OUT unchanged. One OUT directory per input.
+Alternative: append and deduplicate by key; a manifest of processed inputs.
+Why: the same input gives byte-identical files, so a rerun adds 0 rows with no state to keep.
+Tradeoff: duplicate games inside one input are not removed (Z1-S3 reconciliation checks counts); a crash during the final swap leaves partial output until the next run.
+
+## D21 — 2026-11-30 — Row definitions the brief left open
+Decision: speed uses Lichess's estimate base + 40 x increment (under 180 bullet, which includes UltraBullet; under 480 blitz; under 1500 rapid; otherwise classical). clock_start_s is the player's first %clk reading, clock_end_s the last, min_clock_fraction the lowest reading over the start, moves_under_10pct the moves ending strictly under 10% of the start; all null or 0 for a player who never moved. A game with no moves or any move without %clk drops as no_clock. Drop reasons are checked in the order variant, bot, no_result, no_clock. moves_san is the moves alone, space-separated, without move numbers, marks or result. make sample refuses DAYS covering the whole month.
+Alternative: a fifth ultrabullet speed or dropping those games; the starting clock from base_seconds.
+Why: the four speeds are the brief's and base_seconds plus increment_seconds still separate UltraBullet; the first reading is the real starting clock in berserk and 0+n games.
+Tradeoff: bullet includes UltraBullet until the analysis plan filters it; these definitions must be repeated in the analysis plan.

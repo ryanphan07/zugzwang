@@ -1,0 +1,18 @@
+[Event "Rated Blitz game"]
+[Site "https://lichess.org/game/fxGame13"]
+[Date "2026.10.01"]
+[Round "-"]
+[White "zzfx_yew"]
+[Black "zzfx_zelkova"]
+[Result "1-0"]
+[UTCDate "2026.10.01"]
+[UTCTime "00:13:07"]
+[WhiteElo "1500"]
+[BlackElo "1520"]
+[TimeControl "180+0"]
+[ECO "B00"]
+[Opening "King's Pawn Game"]
+[Termination "Normal"]
+
+1. e4 { [%clk 0:03:00] } 1-0
+
