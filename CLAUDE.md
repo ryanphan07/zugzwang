@@ -71,7 +71,7 @@ One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's jo
 - Skills never override this file. Tests, the data and account rules, the AWS rules, the STATUS.md format and the stop-and-ask triggers win over any skill's guidance. Don't add tool-branded markers to code; record deferred shortcuts under Deviations from brief or Open issues in STATUS.md.
 
 ## Token hygiene
-Every session draws on Ryan's plan limit, so keep context small (D22).
+Every session draws on a plan's usage limit, so keep context small (D22).
 - Read what the brief names first. Find code with Grep and read line ranges of large files; don't read whole files you only need a function from.
 - Never read `data/`, Parquet files, or whole fixture and golden files unless a test about them fails.
 - Don't re-read or print a file you just wrote or edited; the edit tool already confirmed it.

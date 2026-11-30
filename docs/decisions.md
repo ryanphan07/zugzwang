@@ -129,6 +129,6 @@ Tradeoff: bullet includes UltraBullet until the analysis plan filters it; these 
 ## D22 — 2026-11-30 — Token hygiene for Claude Code sessions
 Decision: CLAUDE.md gets a Token hygiene section (read only what the task needs, short command output, long output to /tmp files, no re-reads after edits, stay inside the brief), compact instructions, and a CI watch that writes to a file instead of the terminal. Briefs from the planning project name the model to launch with (`claude --model sonnet` by default, `--model opus` for sessions with hard design or concurrency work).
 Alternative: leave sessions unconstrained, or install a third-party output compressor such as RTK.
-Why: every session and planning thread draws on one plan limit, and context size drives token use (Claude Code cost docs). A paired benchmark found RTK did not reduce total tokens because file reads and searches bypass its Bash hook, so it is optional, not required.
+Why: build sessions and planning threads each draw on a plan's usage limit, and context size drives token use (Claude Code cost docs). A paired benchmark found RTK did not reduce total tokens because file reads and searches bypass its Bash hook, so it is optional, not required.
 Tradeoff: Sonnet by default may need more fix-up on hard sessions; briefs escalate to Opus where that risk is high. Reading less up front can miss context, so a failing test still gets its full output.
 
