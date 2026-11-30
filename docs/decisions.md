@@ -125,3 +125,10 @@ Decision: speed uses Lichess's estimate base + 40 x increment (under 180 bullet,
 Alternative: a fifth ultrabullet speed or dropping those games; the starting clock from base_seconds.
 Why: the four speeds are the brief's and base_seconds plus increment_seconds still separate UltraBullet; the first reading is the real starting clock in berserk and 0+n games.
 Tradeoff: bullet includes UltraBullet until the analysis plan filters it; these definitions must be repeated in the analysis plan.
+
+## D22 — 2026-11-30 — Token hygiene for Claude Code sessions
+Decision: CLAUDE.md gets a Token hygiene section (read only what the task needs, short command output, long output to /tmp files, no re-reads after edits, stay inside the brief), compact instructions, and a CI watch that writes to a file instead of the terminal. Briefs from the planning project name the model to launch with (`claude --model sonnet` by default, `--model opus` for sessions with hard design or concurrency work).
+Alternative: leave sessions unconstrained, or install a third-party output compressor such as RTK.
+Why: every session and planning thread draws on one plan limit, and context size drives token use (Claude Code cost docs). A paired benchmark found RTK did not reduce total tokens because file reads and searches bypass its Bash hook, so it is optional, not required.
+Tradeoff: Sonnet by default may need more fix-up on hard sessions; briefs escalate to Opus where that risk is high. Reading less up front can miss context, so a failing test still gets its full output.
+

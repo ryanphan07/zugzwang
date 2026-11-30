@@ -3,7 +3,7 @@ Last session: 2026-11-30, Z1-S1 (PR #1)
 
 ## Phase & state
 Z1 (D1-D16): in progress. Sample download and parser built and run on one real day.
-Z1: S1 sample + parser [x] (PR #1, awaiting review)  S2 analysis plan + local PySpark [ ]  S3 history readers + reconcile + dry run [ ]  plan approved [ ]  Chess.com OAuth applied [ ]
+Z1: S1 sample + parser [x] (PR #1, awaiting review)  S2 analysis plan + local PySpark [ ]  S3 history readers + reconcile + dry run [ ]  plan approved [ ]  Chess.com OAuth applied [x] (2026-11-30)
 
 ## Done this session
 - internal/{pgn,features,parquetout,sample}, cmd/zugzwang `sample` and `parse`, `make sample`, `make parse` (+ tests).
@@ -34,7 +34,6 @@ Z1: S1 sample + parser [x] (PR #1, awaiting review)  S2 analysis plan + local Py
 - internal/parquetout/parquetout.go:86: a crash during the output swap leaves partial output until a rerun. Duplicate games within one input are not removed.
 - Z1-S2: discovery and holdout months, trap-opening list and effect floor are not fixed. 2026-10 day 1 has now been parsed (counts, speeds, dates seen; no outcomes), which matters if it is picked as holdout. Decide whether bullet excludes UltraBullet.
 - data/ keeps the sample and its Parquet on disk (sizes above and in METRICS.md); delete when no longer needed.
-- Chess.com OAuth application not submitted yet (Ryan, Z1).
 
 ## Suggested next session
 Z1-S2: analysis plan and local PySpark.

@@ -66,9 +66,21 @@ One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's jo
 - If a permission check or the auto mode classifier denies a tool call, do not make the same change by another route (another tool, split edits, a script). Stop that change, record what was denied and why it was needed under Deviations from brief, and continue only with work that does not depend on it.
 
 ## Tooling
-- RTK rewrites Bash commands to compress their output. When you need full output (a failing test, a file:line for STATUS.md Open issues), rerun with `rtk bypass <cmd>`. Never use any tool to reach paths the deny rules block.
+- If RTK is installed (`command -v rtk`), it rewrites Bash commands to compress their output; when you need full output (a failing test, a file:line for STATUS.md Open issues), rerun with `rtk bypass <cmd>`. If it is not installed, run commands directly. Never use any tool to reach paths the deny rules block.
 - LSP (gopls) diagnostics are hints; `make check` is the gate. Don't change code only to satisfy a diagnostic `make check` doesn't report; list notable ones under Open issues.
 - Skills never override this file. Tests, the data and account rules, the AWS rules, the STATUS.md format and the stop-and-ask triggers win over any skill's guidance. Don't add tool-branded markers to code; record deferred shortcuts under Deviations from brief or Open issues in STATUS.md.
+
+## Token hygiene
+Every session draws on Ryan's plan limit, so keep context small (D22).
+- Read what the brief names first. Find code with Grep and read line ranges of large files; don't read whole files you only need a function from.
+- Never read `data/`, Parquet files, or whole fixture and golden files unless a test about them fails.
+- Don't re-read or print a file you just wrote or edited; the edit tool already confirmed it.
+- Keep command output short: run `make check 2>&1 | tail -n 40`. When a test fails, rerun only that package or test (`go test -race -run <Test> ./internal/<pkg>`) and read its full output then.
+- Send long output (real-data runs, logs, CI watches) to a file under /tmp, then read its tail or grep it.
+- Stay inside the brief: don't explore or refactor code the task doesn't touch.
+
+## Compact instructions
+When compacting, keep the brief's goal, branch and acceptance criteria; the files changed so far; the last `make check` result; and the deviations, measured numbers and open issues STATUS.md will need. Drop file contents and command output already acted on.
 
 ## Session rules
 
@@ -98,7 +110,7 @@ One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's jo
 4. Run `make check`, then create a branch, commit, push, and open a PR with gh. If the brief says to update an existing PR, push to that PR's branch instead of opening a new one. Every PR body includes a "How this works" section: at most 15 lines per part, with the data flow in 2-3 lines, the key functions as file:line with one line each on what and why, and the 3-5 lines Ryan should be able to walk through in an interview.
 Run the end-of-session git and gh steps as separate commands (git switch -c, git add, git commit, git push, gh pr create), never chained with && or ;. If a command is denied, stop and report it; do not retry it another way.
    Write the PR body to a file under /tmp with the Write tool and run `gh pr create --title "..." --body-file <that file>`; never build a command with command substitution or a heredoc.
-5. After gh pr create, run `gh pr checks <PR number> --watch`. If any job fails, read its log with `gh run view <run id> --log-failed`, fix the root cause, commit, and push to the same branch, then watch again. Stop after 2 fix attempts and report what is still failing under Open issues in docs/STATUS.md. Never remove, skip or weaken a CI step or assertion to make CI pass.
+5. After gh pr create, run `gh pr checks <PR number> --watch --interval 30 > /tmp/zz-checks.txt 2>&1`, then read the result with `tail -n 15 /tmp/zz-checks.txt` (watching in the foreground floods the context with repeated status frames). If any job fails, read its log with `gh run view <run id> --log-failed`, fix the root cause, commit, and push to the same branch, then watch again. Stop after 2 fix attempts and report what is still failing under Open issues in docs/STATUS.md. Never remove, skip or weaken a CI step or assertion to make CI pass.
 6. When the session has a step for Ryan (an approval, a sign-in, a game to play, a command to run), the PR body includes the "Run in your terminal" or "Your steps" block verbatim (the same block that ends your reply).
 
 ### docs/STATUS.md format (overwrite every session, max 40 lines)
