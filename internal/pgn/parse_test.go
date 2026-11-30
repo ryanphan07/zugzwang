@@ -60,6 +60,10 @@ func TestGameID(t *testing.T) {
 	tests := map[string]string{
 		"https://lichess.org/AbC123xy":      "AbC123xy",
 		"https://lichess.org/":              "",
+		"https://lichess.org/game/AbC123xy": "AbC123xy",
+		"https://lichess.org/game/":         "",
+		"https://lichess.org/game/zzfx_a":   "",
+		"https://lichess.org/game/@/zzfx_a": "",
 		"https://lichess.org/@/zzfx_a":      "",
 		"https://lichess.org/zzfx_a":        "",
 		"https://lichess.org/abcdefghijklm": "",

@@ -11,7 +11,7 @@
 [WhiteElo "1500"]
 [White "zzfx_spruce"]
 [UTCDate "2026.10.01"]
-[Site "https://lichess.org/fxGame10"]
+[Site "https://lichess.org/game/fxGame10"]
 [Event "Rated Blitz game"]
 
 1. f3 { [%clk 0:02:00] } 1... e5 { [%clk 0:02:00] } 2. g4 { [%clk 0:01:58] } 2... Qh4# { [%clk 0:01:59] } 0-1

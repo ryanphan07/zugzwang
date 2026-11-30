@@ -88,10 +88,12 @@ func parseHeader(line []byte) (tag, value string, ok bool) {
 	return name, value, true
 }
 
-// gameID accepts only a short alphanumeric suffix, so a log line that quotes the
-// ID cannot carry other header text.
+// gameID reads the ID from .../<id> or .../game/<id> (the form in current monthly
+// files). It accepts only a short alphanumeric ID, so a log line that quotes it
+// cannot carry other header text.
 func gameID(site string) string {
 	id, ok := strings.CutPrefix(site, sitePrefix)
+	id = strings.TrimPrefix(id, "game/")
 	if !ok || id == "" || len(id) > 12 {
 		return ""
 	}
