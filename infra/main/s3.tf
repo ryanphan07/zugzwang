@@ -1,7 +1,7 @@
 # Two buckets (D38). Both: SSE-S3 encryption (free), public access blocked,
 # bucket-owner-enforced ownership, TLS only, versioning left off (every object
 # can be rebuilt from Lichess's files or from code in this repository).
-# S3 Standard in us-west-2: $0.023 per GB-month, $0.005 per 1,000 PUTs,
+# S3 Standard in us-east-2: $0.023 per GB-month, $0.005 per 1,000 PUTs,
 # $0.0004 per 1,000 GETs; empty buckets cost $0.00 (docs/budget.md).
 
 locals {

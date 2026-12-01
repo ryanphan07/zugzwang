@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region for everything Zugzwang creates (D8)."
   type        = string
-  default     = "us-west-2"
+  default     = "us-east-2"
 }
 
 variable "github_repo" {

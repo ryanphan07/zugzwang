@@ -10,7 +10,7 @@ It creates (all free, docs/budget.md):
 - `zz-workload-boundary`: the permissions boundary every role `infra/main` creates must carry.
 
 ## Before you start
-- AWS account on the free plan, root user with MFA, region us-west-2.
+- AWS account on the free plan, root user with MFA, region us-east-2.
 - Your admin identity: an IAM user (with MFA), not IAM Identity Center. Identity Center needs AWS Organizations, and joining Organizations upgrades a free-plan account to the paid plan (AWS free plan docs). Give it an access key for this one run; you can deactivate the key afterwards.
 - Terraform 1.17.2 (`terraform version`). Install: download `terraform_1.17.2_linux_amd64.zip` from releases.hashicorp.com, check it against `terraform_1.17.2_SHA256SUMS`, unzip to `~/.local/bin`.
 - GitHub environment `aws-apply` with you as required reviewer, and under "Deployment branches and tags" limited to `main`.

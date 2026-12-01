@@ -2,7 +2,7 @@
 
 Target: $0 out of pocket on the AWS free plan (D8). The free plan cannot charge a card until upgraded, and it closes the account after 6 months or when credits run out, whichever comes first. Every billable resource must be listed here before Terraform creates it.
 
-Prices are AWS on-demand list prices for us-west-2, read 2026-12-01 from AWS pricing pages; they are not measured costs. Rows marked "not yet created" are still rough estimates until the session that creates them prices them. Measured costs go in METRICS.md. Alarms: D38 (monthly gross-usage budget against the credits).
+Prices are AWS on-demand list prices read 2026-12-01 from AWS pricing pages for the region first planned; D43 moved everything to us-east-2 and the S3 and ECR rows were not re-read for it (a search could not confirm Ohio prices), so recheck before the first paid use; they are not measured costs. Rows marked "not yet created" are still rough estimates until the session that creates them prices them. Measured costs go in METRICS.md. Alarms: D38 (monthly gross-usage budget against the credits).
 
 ## Created by Z2-S1 (infra/bootstrap, infra/main)
 | Resource | Stack | Unit price | Estimate |
@@ -15,7 +15,7 @@ Prices are AWS on-demand list prices for us-west-2, read 2026-12-01 from AWS pri
 | S3 gateway endpoint | main | free (gateway endpoints have no hourly or data charge) | $0 |
 | IAM roles zz-glue, zz-engine (unused until Z2-S2, Z2-S3) | main | free | $0 |
 | AWS Budgets budget zz-credits-monthly with 4 email notifications, no actions | main | notifications free | $0 |
-| Data transfer in, and S3 to anything in us-west-2 through the gateway endpoint | main | free | $0 |
+| Data transfer in, and S3 to anything in us-east-2 through the gateway endpoint | main | free | $0 |
 
 Nothing created here has an hourly price: no public IPv4 address ($0.005 an hour each), no NAT gateway, no KMS key ($1 a month), no interface endpoint.
 

@@ -252,3 +252,9 @@ Decision: spark/zugzwang/estimate.py sums residuals and deviations as decimal(38
 Alternative: compare results with a tolerance in the test; sort before summing.
 Why: double addition is not associative, so Spark's sums depended on which task finished first. CI (PR #6) got H1 estimates that differed in the 15th digit between two runs on the same data, which breaks D30's promise of identical reruns on any cluster. Decimal sums are exact, so their order cannot matter; a tolerance would hide the problem; sorting inside Spark does not fix the order of partial sums.
 Tradeoff: residuals are rounded to 18 decimal places before summing (far below their precision), and decimal sums are slower than double sums; under ANSI mode an overflow would fail loudly, which needs sums above 10^20.
+
+## D43 — 2026-12-01 — AWS region is us-east-2
+Decision: every Zugzwang resource and the Terraform state bucket live in us-east-2. The region is the `region` variable in infra/bootstrap and infra/main (default us-east-2), the backend block in infra/main/versions.tf, and AWS_REGION in .github/workflows/terraform.yml.
+Alternative: stay in us-west-2 (D8's earlier choice); use us-east-1.
+Why: the account is in an AWS Organization whose service control policy denies s3:CreateBucket in us-west-2 and us-east-1 (confirmed with CLI tests by Ryan); us-east-2 works. The bootstrap apply already created the IAM roles and OIDC provider (global) but not the state bucket.
+Tradeoff: no price re-check was possible for us-east-2 in this session (see docs/budget.md); the Z2-S2 brief's planned D43-D45 shift to D44-D46. Supersedes the region choice in D8.

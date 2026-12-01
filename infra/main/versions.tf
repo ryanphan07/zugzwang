@@ -16,7 +16,7 @@ terraform {
   # use_lockfile: S3 native locking (a .tflock object), no DynamoDB table.
   backend "s3" {
     key          = "main/terraform.tfstate"
-    region       = "us-west-2"
+    region       = "us-east-2"
     encrypt      = true
     use_lockfile = true
   }

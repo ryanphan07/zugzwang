@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region (D8)."
   type        = string
-  default     = "us-west-2"
+  default     = "us-east-2"
 }
 
 variable "alarm_email" {
