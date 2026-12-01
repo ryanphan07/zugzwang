@@ -1,5 +1,5 @@
 # Status
-Last session: 2026-12-01, Z2-S1 (z2-s01-foundation)
+Last session: 2026-12-01, Z2-S1c (z2-s01-foundation)
 
 ## Phase & state
 Z1 done; Z2 started. Terraform for the AWS foundation is written and validated; nothing is applied until Ryan runs bootstrap and approves aws-apply.
@@ -15,6 +15,7 @@ Z2: S1 Terraform foundation [~] (this PR)  S2 discovery month on Glue [ ]  S3 en
 - Resolved: personal history may include 2026-11 (D41); the bullet-and-blitz question closed when the plan merged as written (PR #3).
 
 - Z2-S1b (D43): region moved to us-east-2 (an org SCP denies s3:CreateBucket in the other two US regions tried); literals in versions.tf backend, workflow, README, s3.tf comment, budget.md; variables default us-east-2. Z2-S2's planned D43-D45 are now D44-D46.
+- Z2-S1c (D44): OIDC trust conditions use the immutable subject prefix (variable github_subject_prefix); `github_repo` removed; README section added. Z2-S2's planned D44-D46 are now D45-D47.
 
 ## Deviations from brief
 - Budgets cannot alarm on credits and the provider has no custom period, so the brief's fallback is used: a monthly USD budget on gross usage (credits excluded), 25/50/75% actual plus 100% forecast (D38).
@@ -28,7 +29,7 @@ Z2: S1 Terraform foundation [~] (this PR)  S2 discovery month on Glue [ ]  S3 en
 - Terraform 1.17.2, AWS provider 6.74.x: fmt -check pass; validate pass on both roots. actionlint 1.7.12: pass (no shellcheck, so run: scripts unchecked). CI: see the PR checks.
 
 ## Not verified
-- us-east-2 prices in docs/budget.md were not re-read (search could not confirm); recheck. Ryan: re-run bootstrap apply, then the gh variable commands.
+- us-east-2 prices in docs/budget.md were not re-read (search could not confirm); recheck. Ryan: git pull, `cd infra/bootstrap && terraform apply` (2-resource trust update), re-run the plan job.
 - Bootstrap apply; the plan job (fails at "Require bootstrap outputs" until the GitHub variables exist); the first apply, including whether zz-apply's permissions suffice; the budget email confirmation.
 
 ## Open issues and questions

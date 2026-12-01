@@ -258,3 +258,9 @@ Decision: every Zugzwang resource and the Terraform state bucket live in us-east
 Alternative: stay in us-west-2 (D8's earlier choice); use us-east-1.
 Why: the account is in an AWS Organization whose service control policy denies s3:CreateBucket in us-west-2 and us-east-1 (confirmed with CLI tests by Ryan); us-east-2 works. The bootstrap apply already created the IAM roles and OIDC provider (global) but not the state bucket.
 Tradeoff: no price re-check was possible for us-east-2 in this session (see docs/budget.md); the Z2-S2 brief's planned D43-D45 shift to D44-D46. Supersedes the region choice in D8.
+
+## D44 — 2026-12-01 — OIDC trust conditions use the immutable subject prefix
+Decision: infra/bootstrap's variable `github_subject_prefix` (default `repo:ryanphan07@94889760/zugzwang@1477695487`, from `gh api repos/ryanphan07/zugzwang/actions/oidc/customization/sub`) replaces `repo:${github_repo}`. zz-plan accepts sub `<prefix>:*` (StringLike); zz-apply accepts only `<prefix>:environment:aws-apply` (StringEquals). aud is unchanged. The `github_repo` variable is removed. Nothing in .github/workflows or infra/main referenced the old format.
+Alternative: switch the repository's sub claim template back to the name-based format; wildcard the prefix.
+Why: the repository uses immutable subjects (use_immutable_subject true), so GitHub's tokens never matched the name-based conditions and the plan job failed with "Not authorized to perform sts:AssumeRoleWithWebIdentity". The IDs are public. Trust is no wider: same repository, and apply still needs environment aws-apply.
+Tradeoff: the IDs are tied to this repository object. A rename keeps them; deleting and recreating the repository, or transferring it, changes the repo ID and breaks CI until the prefix is re-read with the gh command above and bootstrap is re-applied. Z2-S2's planned decision numbers shift from D44-D46 to D45-D47.

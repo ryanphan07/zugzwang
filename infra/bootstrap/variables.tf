@@ -4,10 +4,10 @@ variable "region" {
   default     = "us-east-2"
 }
 
-variable "github_repo" {
-  description = "owner/name of the only repository whose workflows may assume the CI roles."
+variable "github_subject_prefix" {
+  description = "Prefix of the GitHub OIDC sub claim. This repository uses immutable subjects (D44): owner@ownerID/repo@repoID. These are public IDs, not secrets. Re-read them with: gh api repos/ryanphan07/zugzwang/actions/oidc/customization/sub (field sub_claim_prefix)."
   type        = string
-  default     = "ryanphan07/zugzwang"
+  default     = "repo:ryanphan07@94889760/zugzwang@1477695487"
 }
 
 variable "apply_environment" {

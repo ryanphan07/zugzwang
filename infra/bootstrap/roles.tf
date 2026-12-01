@@ -33,7 +33,7 @@ data "aws_iam_policy_document" "plan_trust" {
     condition {
       test     = "StringLike"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_repo}:*"]
+      values   = ["${var.github_subject_prefix}:*"]
     }
   }
 }
@@ -73,7 +73,7 @@ data "aws_iam_policy_document" "apply_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_host}:sub"
-      values   = ["repo:${var.github_repo}:environment:${var.apply_environment}"]
+      values   = ["${var.github_subject_prefix}:environment:${var.apply_environment}"]
     }
   }
 }

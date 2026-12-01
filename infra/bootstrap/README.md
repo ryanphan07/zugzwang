@@ -15,6 +15,13 @@ It creates (all free, docs/budget.md):
 - Terraform 1.17.2 (`terraform version`). Install: download `terraform_1.17.2_linux_amd64.zip` from releases.hashicorp.com, check it against `terraform_1.17.2_SHA256SUMS`, unzip to `~/.local/bin`.
 - GitHub environment `aws-apply` with you as required reviewer, and under "Deployment branches and tags" limited to `main`.
 
+## GitHub subject format (D44)
+This repository uses immutable OIDC subjects, so tokens carry `repo:ryanphan07@<ownerID>/zugzwang@<repoID>:...`, not `repo:ryanphan07/zugzwang:...`. The trust conditions use the prefix in `variables.tf` (`github_subject_prefix`). The IDs are public. If the repository is renamed, nothing changes (the IDs stay); if it is deleted and recreated or transferred, re-read the prefix and re-apply:
+```
+gh api repos/ryanphan07/zugzwang/actions/oidc/customization/sub
+```
+Use the `sub_claim_prefix` value as `github_subject_prefix`.
+
 ## Run it (about 5 minutes)
 From the repository root, with your admin credentials in the environment (for example `export AWS_PROFILE=<your profile>`):
 ```
