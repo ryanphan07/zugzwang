@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -25,6 +26,9 @@ import (
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// fixtureShare admits the fixtures' one unreadable game in 18.
+const fixtureShare = 0.1
 
 // fixtureStats is what the fixtures, concatenated, must produce.
 var fixtureStats = Stats{
@@ -120,7 +124,7 @@ func TestFileMatchesGoldenAndIsRepeatable(t *testing.T) {
 		workers int
 	}{{plain, 1}, {plain, 8}, {compressed, 3}} {
 		stats, err := File(context.Background(), run.in, out, Options{
-			Salt: testflag.Salt, Workers: run.workers, RowsPerFile: 5, Logger: quiet,
+			Salt: testflag.Salt, Workers: run.workers, RowsPerFile: 5, Logger: quiet, MaxErrorShare: fixtureShare,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -239,7 +243,7 @@ func (*discard) Write([]features.Row) error { return nil }
 
 func TestFileReadErrorKeepsEarlierOutput(t *testing.T) {
 	out := t.TempDir()
-	opts := Options{Salt: testflag.Salt, Logger: quiet}
+	opts := Options{Salt: testflag.Salt, Logger: quiet, MaxErrorShare: fixtureShare}
 	if _, err := File(context.Background(), writeInput(t, "games.pgn", testflag.Stream(t)), out, opts); err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +307,7 @@ func TestNoUsernamesLeak(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	out := t.TempDir()
-	stats, err := File(context.Background(), writeInput(t, "games.pgn", input), out, Options{Salt: testflag.Salt, Logger: logger})
+	stats, err := File(context.Background(), writeInput(t, "games.pgn", input), out, Options{Salt: testflag.Salt, Logger: logger, MaxErrorShare: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,5 +335,113 @@ func TestNoUsernamesLeak(t *testing.T) {
 		if strings.Contains(strings.ToLower(text), "zzfx") {
 			t.Errorf("username text appears in %s", place)
 		}
+	}
+}
+
+// syntheticGames returns good games that each give 2 rows, then bad games that
+// each fail to parse.
+func syntheticGames(good, bad int) []byte {
+	var b strings.Builder
+	head := func(i int) string {
+		return fmt.Sprintf("[Site \"https://lichess.org/syn%05d\"]\n[White \"a\"]\n[Black \"b\"]\n[Result \"1-0\"]\n[UTCDate \"2026.10.01\"]\n[UTCTime \"00:00:00\"]\n[WhiteElo \"1500\"]\n[BlackElo \"1500\"]\n[TimeControl \"60+0\"]\n", i)
+	}
+	for i := range good {
+		b.WriteString(head(i) + "\n1. e4 { [%clk 0:01:00] } 1-0\n\n")
+	}
+	for i := range bad {
+		b.WriteString(head(good+i) + "\n1. e4 { [%clk 0:01:00] } 1... notamove { [%clk 0:01:00] } 1-0\n\n")
+	}
+	return []byte(b.String())
+}
+
+// A run that reads no games, or whose parse errors exceed the allowed share,
+// fails and leaves the previous output in place (D27).
+func TestFileErrorShare(t *testing.T) {
+	tests := []struct {
+		name      string
+		good, bad int
+		wantErr   string
+	}{
+		{"no games", 0, 0, "read 0 games"},
+		{"under the share", 199, 1, ""},
+		{"at the share", 99, 1, ""},
+		{"over the share", 98, 2, "2 of 100 games failed to parse"},
+		{"every game fails", 0, 3, "3 of 3 games failed to parse"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := t.TempDir()
+			opts := Options{Salt: testflag.Salt, Logger: quiet, MaxErrorShare: DefaultMaxErrorShare}
+			if _, err := File(context.Background(), writeInput(t, "prev.pgn", syntheticGames(3, 0)), out, opts); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := readOutput(t, out)
+
+			stats, err := File(context.Background(), writeInput(t, "games.pgn", syntheticGames(tt.good, tt.bad)), out, opts)
+			if stats.GamesRead != tt.good+tt.bad || stats.ParseErrors != tt.bad {
+				t.Fatalf("read %d games with %d errors, want %d with %d", stats.GamesRead, stats.ParseErrors, tt.good+tt.bad, tt.bad)
+			}
+			after, rows := readOutput(t, out)
+			if tt.wantErr == "" {
+				if err != nil || len(rows) != 2*tt.good {
+					t.Fatalf("err = %v, %d rows; want nil, %d rows", err, len(rows), 2*tt.good)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tt.wantErr)
+			}
+			if !reflect.DeepEqual(after, before) {
+				t.Error("a failed run changed the earlier output")
+			}
+		})
+	}
+}
+
+// Only the first maxErrorLogs parse errors get a line each; one line counts the rest.
+func TestRunCapsErrorLogs(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	stats, err := Run(context.Background(), bytes.NewReader(syntheticGames(5, maxErrorLogs+5)), &discard{}, Options{Salt: testflag.Salt, Logger: logger})
+	if err != nil || stats.ParseErrors != maxErrorLogs+5 {
+		t.Fatalf("err = %v, parse errors = %d", err, stats.ParseErrors)
+	}
+	if got := strings.Count(logs.String(), "msg=\"parse error\""); got != maxErrorLogs {
+		t.Errorf("%d per-game lines, want %d", got, maxErrorLogs)
+	}
+	if got := strings.Count(logs.String(), "not logged one by one\" count=5"); got != 1 {
+		t.Errorf("%d summary lines with count=5, want 1\n%s", got, logs.String())
+	}
+}
+
+// The committed Parquet fixture is the parser's output on testdata/pgn. The Spark
+// tests read it, so this proves Spark reads the parser's types. Regenerate with
+// go test ./internal/parse -update.
+func TestParquetFixture(t *testing.T) {
+	out := t.TempDir()
+	opts := Options{Salt: testflag.Salt, Logger: quiet, MaxErrorShare: fixtureShare}
+	if _, err := File(context.Background(), writeInput(t, "games.pgn", testflag.Stream(t)), out, opts); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := readOutput(t, out)
+	got, ok := files["part-00000.parquet"]
+	if len(files) != 1 || !ok {
+		t.Fatalf("want one part file, got %d", len(files))
+	}
+	path := "../../testdata/parquet/fixtures/part-00000.parquet"
+	if *testflag.Update {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v (create it with -update)", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%s is stale; regenerate with go test ./internal/parse -update", path)
 	}
 }

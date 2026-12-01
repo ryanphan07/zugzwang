@@ -20,6 +20,10 @@ import (
 // BaseURL is where Lichess publishes the standard rated monthly files.
 const BaseURL = "https://database.lichess.org/standard"
 
+// HoldoutMonth is the pre-registered holdout month (D23). Nothing samples it
+// before the Z2 holdout run, so no one sees its games before the plan is tested.
+const HoldoutMonth = "2026-11"
+
 // maxUndated stops a run that cannot find dates, which would otherwise
 // download the whole month.
 const maxUndated = 1000
@@ -35,6 +39,8 @@ type Options struct {
 	Days    int    // keep games with a UTCDate in the first Days days
 	DataDir string
 	BaseURL string // empty means BaseURL
+	// AllowHoldout permits HoldoutMonth; only the Z2 holdout run sets it.
+	AllowHoldout bool
 }
 
 // Result describes a finished download.
@@ -51,6 +57,9 @@ func Run(ctx context.Context, client Getter, opts Options) (Result, error) {
 	first, err := time.Parse("2006-01", opts.Month)
 	if err != nil {
 		return Result{}, errors.New("month must be YYYY-MM")
+	}
+	if opts.Month == HoldoutMonth && !opts.AllowHoldout {
+		return Result{}, fmt.Errorf("%s is the holdout month (D23); only the Z2 holdout run may sample it, with -allow-holdout", HoldoutMonth)
 	}
 	// The last day is excluded so that a run can never fetch a whole month.
 	limit := first.AddDate(0, 1, -1).Day() - 1

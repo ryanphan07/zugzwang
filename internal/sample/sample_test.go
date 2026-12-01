@@ -158,3 +158,21 @@ func TestRunCancelled(t *testing.T) {
 		t.Fatal("a cancelled run succeeded")
 	}
 }
+
+// The holdout month is refused before any request unless explicitly allowed (D23).
+func TestRunRefusesHoldout(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	opts := Options{Month: HoldoutMonth, Days: 1, DataDir: t.TempDir(), BaseURL: srv.URL}
+	if _, err := Run(context.Background(), sources.New("dev@zugzwang.test"), opts); err == nil || !strings.Contains(err.Error(), "holdout month") || hits != 0 {
+		t.Fatalf("error = %v after %d requests, want a holdout refusal and none", err, hits)
+	}
+	opts.AllowHoldout = true
+	if _, err := Run(context.Background(), sources.New("dev@zugzwang.test"), opts); err == nil || !strings.Contains(err.Error(), "status 404") || hits != 1 {
+		t.Fatalf("with -allow-holdout: error = %v after %d requests, want the request made", err, hits)
+	}
+}

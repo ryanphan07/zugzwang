@@ -1,4 +1,4 @@
-.PHONY: lint test check build sample parse
+.PHONY: lint test check build sample parse spark-image spark-check spark-local
 
 DAYS ?= 3
 
@@ -9,7 +9,8 @@ lint:
 test:
 	go test -race ./...
 
-check: lint test
+# The commit gate covers Go and Python (D31).
+check: lint test spark-check
 
 build:
 	go build -o bin/zugzwang ./cmd/zugzwang
@@ -22,3 +23,26 @@ sample:
 parse:
 	@test -n "$(IN)" && test -n "$(OUT)" || { echo "usage: make parse IN=<pgn or pgn.zst> OUT=<dir>"; exit 2; }
 	go run ./cmd/zugzwang parse -in "$(IN)" -out "$(OUT)"
+
+# PySpark matching AWS Glue 6.0, in Docker (D31). The image holds only the
+# dependencies; the repository is mounted read-only.
+SPARK_IMAGE := zugzwang-spark
+# Root inside the container: Hadoop refuses a UID with no passwd entry.
+# spark-local hands its output back to the host user.
+SPARK_RUN := docker run --rm
+
+spark-image:
+	docker build -q -t $(SPARK_IMAGE) spark >/dev/null
+
+spark-check: spark-image
+	$(SPARK_RUN) -v "$(CURDIR)":/repo:ro -w /repo/spark $(SPARK_IMAGE) \
+		sh -c 'ruff check --no-cache . && ruff format --no-cache --check . && python -m pytest -q'
+
+# Reads .env for ZZ_SPARK_DRIVER_MEMORY if it is not set (variables already set win).
+spark-local: spark-image
+	@test -n "$(IN)" && test -n "$(OUT)" || { echo "usage: make spark-local IN=<parquet dir> OUT=<dir>"; exit 2; }
+	@mkdir -p "$(OUT)"
+	mem="$${ZZ_SPARK_DRIVER_MEMORY:-$$(sed -n 's/^ZZ_SPARK_DRIVER_MEMORY=//p' .env 2>/dev/null)}"; \
+	$(SPARK_RUN) -v "$(abspath $(IN))":/in:ro -v "$(abspath $(OUT))":/out \
+		-v "$(CURDIR)/spark":/app:ro -w /app -e ZZ_SPARK_DRIVER_MEMORY="$${mem:-4g}" $(SPARK_IMAGE) \
+		sh -c "python -m zugzwang.sessions --in /in --out /out; s=\$$?; chown -R $$(id -u):$$(id -g) /out; exit \$$s"
