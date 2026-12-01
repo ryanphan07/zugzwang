@@ -132,3 +132,63 @@ Alternative: leave sessions unconstrained, or install a third-party output compr
 Why: build sessions and planning threads each draw on a plan's usage limit, and context size drives token use (Claude Code cost docs). A paired benchmark found RTK did not reduce total tokens because file reads and searches bypass its Bash hook, so it is optional, not required.
 Tradeoff: Sonnet by default may need more fix-up on hard sessions; briefs escalate to Opus where that risk is high. Reading less up front can miss context, so a failing test still gets its full output.
 
+
+## D23 — 2026-11-30 — Discovery month 2026-10, holdout month 2026-11
+Decision: the discovery month is 2026-10 and the holdout month 2026-11. No session downloads, samples or reconciles 2026-11 before the Z2 holdout run: `sample.HoldoutMonth` makes `zugzwang sample` (and so `make sample`) refuse it unless given `-allow-holdout`. Z1-S3's reconciliation and dry run use 2026-10 days only.
+Alternative: an older pair of months; pick the holdout later.
+Why: 2026-10 day 1 was already parsed in Z1-S1, so 2026-10 can only be discovery; the most recent full months describe current play. A code guard is harder to forget than a rule in a document.
+Tradeoff: the guard knows one month by name; a new holdout needs a new decisions entry and a code change.
+
+## D24 — 2026-11-30 — Speed classes in Spark; UltraBullet never evaluated
+Decision: Spark derives speed_class from base + 40 x increment: under 30 s ultrabullet, under 180 bullet, under 480 blitz, under 1500 rapid, else classical. UltraBullet games stay in sessions, gaps and streak counts but are never an evaluated game (H1, H2, loss types), never a baseline game, and get no cohort curve. The Parquet `speed` column stays as D21 defines it. This applies D21's "bullet includes UltraBullet until the analysis plan filters it".
+Alternative: a fifth parser speed (a Parquet schema change); drop UltraBullet games entirely.
+Why: UltraBullet play is too fast to compare with bullet, but dropping the games would hide losses from streaks and break requeue gaps. No schema change is needed because base and increment are stored.
+Tradeoff: "bullet" in the parser's column and in results differ; every result says bullet means 30-179 s.
+
+## D25 — 2026-11-30 — Effect floor 0.01; meaningful and confirmed
+Decision: the effect floor is 0.01 of a game's score (1 percentage point of expected score, about 7 rating points between evenly matched players). A result is meaningful only if its Holm-adjusted test rejects at alpha 0.05 and the absolute point estimate is at least 0.01; confirmed only if meaningful in both the discovery and the holdout month, in the same direction.
+Alternative: significance alone; a larger floor such as 0.02.
+Why: with millions of games a month almost any difference is significant (D9); 7 rating points is about the smallest change a player would notice.
+Tradeoff: a real but smaller effect is reported only as not meaningful.
+
+## D26 — 2026-11-30 — Trap-opening list, matched by SAN prefix
+Decision: eleven trap openings (the table in docs/analysis-plan.md, mirrored in spark/zugzwang/traps.py), matched on moves_san with + and # removed as an exact prefix of whole moves. A loss gets the cheeky type from the list only when the opponent is the side that plays the trap. A pytest fails if the plan's table and the code list differ.
+Alternative: match ECO codes or the Opening header.
+Why: SAN prefixes work the same for Chess.com games in Z3, which carry no Lichess opening names; the side rule stops a player who loses with their own gambit from counting as a victim of it.
+Tradeoff: transpositions into a trap by another move order are missed.
+
+## D27 — 2026-11-30 — A parse fails on 0 games or more than 1% parse errors
+Decision: `zugzwang parse` exits non-zero and leaves OUT unchanged (D20's failure path) when it reads 0 games or when parse errors exceed `-max-error-share` (default 0.01) of games read. The library's `Options.MaxErrorShare` zero value allows no errors. Only the first 20 parse errors get a log line each, then one summary line with the count. `make parse` passes nothing new.
+Alternative: always succeed and report the count; a fixed error count.
+Why: a format change that breaks every game would otherwise replace good output with an empty file and flood the log (the open issue at internal/parse/parse.go:177). A share scales from fixtures to full months.
+Tradeoff: an input with a few more than 1% bad games needs an explicit flag to parse.
+
+## D28 — 2026-11-30 — Engine-free loss types (refines D14)
+Decision: a move means a full move, ceil(plies / 2). Time trouble: lost on time, or the loser's clock_end_s / clock_start_s below 0.10 at their last move. Cheeky opening or trap: lost within 20 moves (plies <= 40), mated within 15 (plies <= 30), or the opponent played a trap-list opening (D26); a loss with termination Abandoned never gets this type. Blunder and humiliation keep D14's wording and wait for Stockfish (Z2). Losses with termination Rules infraction or Unterminated are excluded from all analysis and counted; the winner's row stays. This refines D14 for what Z1 can compute.
+Alternative: time trouble at the move that cost the game (D14's wording), which needs the engine.
+Why: the parser stores the last clock reading, so the last-move rule is computable now; an abandoned game is not a tactical loss.
+Tradeoff: time trouble at the last move can miss a player who was low earlier and then recovered on increment.
+
+## D29 — 2026-11-30 — Sessions, game ends, gaps, streaks and baselines
+Decision: a game's estimated end is utc_start plus both players' time used (clock_start_s - clock_end_s + increment x their moves, the loser's final clock taken as 0 when lost on time, the two rows joined by game_id). The requeue gap is this game's start minus the player's previous game's estimated end at any speed; a gap of 30 minutes or more starts a session (15 and 60 exploratory). Gaps below -60 s are overlaps, excluded from H2 and counted. Streaks count the immediately preceding losses in the session at any speed; a win or draw ends one. The baseline is per (player, speed_class), the mean residual over games that are first in their session or follow a win or draw, with at least 10 such games. A player who never moved used nothing, or base_seconds if they lost on time.
+Alternative: game end from the last move's timestamp (Lichess's PGN has none); a baseline over all of a player's games.
+Why: clocks are the only timing in the PGN; a baseline that excludes post-loss games cannot absorb the effect being measured.
+Tradeoff: estimated ends ignore unrecorded time, so small gaps are approximate; players with fewer than 10 baseline games at a speed drop out of that speed.
+
+## D30 — 2026-11-30 — Estimators: pooled mean deviation, Poisson bootstrap, Holm
+Decision: H1 treats bullet or blitz games with a loss streak of at least 2; H2 bullet or blitz games after a loss in the session with a requeue gap under 10 s, not overlapping. The primary statistic is the mean over treated games of residual minus the player's baseline, pooled over bullet and blitz (2 tests, Holm at 0.05). The loss-type family compares the mean deviation after each type with that after a plain loss, over bullet and blitz games whose previous game in the session was a loss (4 tests, Holm at 0.05). Per-player means and speed and rating-band breakdowns are secondary. Intervals are 95% percentile bootstrap with Poisson(1) player weights drawn from xxhash64(player_key, replicate), B = 1000; p-values from a z test with the bootstrap standard error.
+Alternative: a mixed model; resampling games; a seeded random generator.
+Why: player resampling respects that a player's games are not independent; Poisson weights need no shuffle of all rows on Spark; hash-seeded weights make reruns identical on any cluster. Because a baseline uses only its own player's games, each replicate needs only per-player sums.
+Tradeoff: percentile intervals are approximate for skewed statistics; the loss-type family's evaluated games follow H1 and H2 (bullet and blitz), a choice the brief left open.
+
+## D31 — 2026-11-30 — Local PySpark pinned to AWS Glue 6.0
+Decision: spark/ pins pyspark 4.1.1 on Python 3.13 with Java 17, matching AWS Glue 6.0 (the newest version on the Glue release notes page on 2026-11-30), so Z2 runs the same code on Glue. uv manages spark/pyproject.toml and uv.lock; the image (python:3.13-slim-bookworm, openjdk-17-jre-headless, `uv sync --frozen`) holds only dependencies, and make mounts the repository read-only. Containers run as root because Hadoop refuses a UID with no passwd entry; spark-local hands its output back to the host user. `make check` is lint, test, spark-check; CI runs jobs go and spark. Dependencies: pyspark (the Spark runtime Glue provides), pytest (the standard Python test runner, needed to test jobs locally), ruff (lint and format in one fast tool).
+Alternative: Glue 5.0 (Spark 3.5.4, Python 3.11) as the brief assumed; a host Python and Java install.
+Why: Glue 6.0 is current, and Spark 4 changes defaults (ANSI SQL mode), so testing on the same major version matters. Docker gives Ryan, CI and Glue the same Java and Python.
+Tradeoff: every commit needs Docker; the first image build downloads about a gigabyte; Spark 4's ANSI mode fails on bad casts and division by zero instead of returning null, so the job guards those.
+
+## D32 — 2026-11-30 — Analysis table schema and counts-only summary
+Decision: the sessions job writes OUT/player_games, Parquet partitioned by speed_class, one row per kept input row: game_id, color, player_key, utc_start, speed_class, rating, opponent_rating, score, expected_score, residual, est_end, requeue_gap_s, session_id (player_key:first game_id), game_index, prior_loss_streak, prev_score, prev_loss_types, loss_types, in_baseline, h1_treated, h2_treated, overlap_excluded. OUT/summary.json holds counts only. Timestamps are written as TIMESTAMP_MICROS.
+Alternative: compute estimates inside the job; one unpartitioned table.
+Why: a flat per-game table can be queried with Athena in Z2 and feeds every estimator; keeping residual summaries out of logs and summaries until the plan is approved prevents peeking.
+Tradeoff: the table stores per-game residuals on disk, so it is personal data under D17 like the parser's output.
