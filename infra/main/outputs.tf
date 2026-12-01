@@ -1,0 +1,33 @@
+# Names, not ARNs: ARNs carry the account ID, and plan output is public on
+# this repository's Actions pages.
+output "data_bucket" {
+  value = aws_s3_bucket.this["data"].bucket
+}
+
+output "glue_bucket" {
+  value = aws_s3_bucket.this["glue"].bucket
+}
+
+output "parser_repository" {
+  value = aws_ecr_repository.parser.name
+}
+
+output "vpc_id" {
+  value = aws_vpc.main.id
+}
+
+output "private_subnet_ids" {
+  value = aws_subnet.private[*].id
+}
+
+output "public_subnet_ids" {
+  value = aws_subnet.public[*].id
+}
+
+output "glue_role_name" {
+  value = aws_iam_role.glue.name
+}
+
+output "engine_role_name" {
+  value = aws_iam_role.engine.name
+}

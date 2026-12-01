@@ -1,0 +1,208 @@
+# CI roles (D37, D39). IAM roles and policies are free.
+#
+# zz-plan:  read-only; any workflow run in this repository may assume it
+#           (pull requests run `terraform plan`).
+# zz-apply: may change infra/main's resources; only a job running in the
+#           GitHub environment aws-apply (required reviewer: Ryan) may assume it.
+
+data "aws_caller_identity" "current" {}
+data "aws_partition" "current" {}
+
+locals {
+  account_id   = data.aws_caller_identity.current.account_id
+  partition    = data.aws_partition.current.partition
+  oidc_host    = "token.actions.githubusercontent.com"
+  workload_iam = "arn:${local.partition}:iam::${local.account_id}:role/zz/*"
+}
+
+# ---- zz-plan ----------------------------------------------------------------
+
+data "aws_iam_policy_document" "plan_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_host}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    # Any ref, pull request or environment of this one repository.
+    condition {
+      test     = "StringLike"
+      variable = "${local.oidc_host}:sub"
+      values   = ["repo:${var.github_repo}:*"]
+    }
+  }
+}
+
+resource "aws_iam_role" "plan" {
+  name                 = "zz-plan"
+  description          = "Read-only role for terraform plan in GitHub Actions (D39)."
+  assume_role_policy   = data.aws_iam_policy_document.plan_trust.json
+  max_session_duration = 3600
+}
+
+# AWS's managed read-only policy covers every resource type infra/main will
+# refresh. It cannot write anything, including the state lock, so CI plans
+# with -lock=false. It does not include kms:Decrypt, so it cannot read
+# SecureString parameters.
+resource "aws_iam_role_policy_attachment" "plan_read_only" {
+  role       = aws_iam_role.plan.name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/ReadOnlyAccess"
+}
+
+# ---- zz-apply ---------------------------------------------------------------
+
+data "aws_iam_policy_document" "apply_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_host}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    # Exact match: only jobs that declare `environment: aws-apply`, which
+    # GitHub runs only after the environment's required reviewer approves.
+    condition {
+      test     = "StringEquals"
+      variable = "${local.oidc_host}:sub"
+      values   = ["repo:${var.github_repo}:environment:${var.apply_environment}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "apply" {
+  name                 = "zz-apply"
+  description          = "Applies infra/main from GitHub Actions after approval (D39)."
+  assume_role_policy   = data.aws_iam_policy_document.apply_trust.json
+  max_session_duration = 3600
+}
+
+# Every AWS service except IAM, Organizations and account settings. Later Z2
+# and Z3 sessions add Glue, Lambda, ECS and EC2 without a new bootstrap run.
+resource "aws_iam_role_policy_attachment" "apply_power_user" {
+  role       = aws_iam_role.apply.name
+  policy_arn = "arn:${local.partition}:iam::aws:policy/PowerUserAccess"
+}
+
+# IAM for zz-apply, narrowed so CI cannot grant itself more than it has:
+# it may read IAM, and may write only roles under the path /zz/, and only
+# roles that carry the workload boundary below. It cannot touch zz-plan,
+# zz-apply, the OIDC provider or the boundary (all outside /zz/ roles).
+data "aws_iam_policy_document" "apply_iam" {
+  statement {
+    sid       = "ReadIam"
+    actions   = ["iam:Get*", "iam:List*"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid = "WriteWorkloadRolesWithBoundary"
+    actions = [
+      "iam:CreateRole",
+      "iam:PutRolePolicy",
+      "iam:DeleteRolePolicy",
+      "iam:AttachRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:PutRolePermissionsBoundary",
+    ]
+    resources = [local.workload_iam]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PermissionsBoundary"
+      values   = [aws_iam_policy.workload_boundary.arn]
+    }
+  }
+
+  statement {
+    sid = "ManageWorkloadRoles"
+    actions = [
+      "iam:DeleteRole",
+      "iam:UpdateRole",
+      "iam:UpdateRoleDescription",
+      "iam:UpdateAssumeRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+    ]
+    resources = [local.workload_iam]
+  }
+
+  statement {
+    sid       = "PassWorkloadRolesToServices"
+    actions   = ["iam:PassRole"]
+    resources = [local.workload_iam]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["glue.amazonaws.com", "lambda.amazonaws.com", "ecs-tasks.amazonaws.com"]
+    }
+  }
+
+  # PowerUserAccess allows s3:*; the state bucket must survive a bad apply.
+  statement {
+    sid    = "ProtectStateBucket"
+    effect = "Deny"
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketPolicy",
+      "s3:PutBucketPolicy",
+      "s3:PutBucketVersioning",
+      "s3:PutLifecycleConfiguration",
+      "s3:DeleteObjectVersion",
+    ]
+    resources = [aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"]
+  }
+}
+
+resource "aws_iam_role_policy" "apply_iam" {
+  name   = "zz-apply-iam"
+  role   = aws_iam_role.apply.id
+  policy = data.aws_iam_policy_document.apply_iam.json
+}
+
+# ---- Workload permissions boundary --------------------------------------------
+
+# The most any role created by CI (Glue job, Lambda, ECS tasks) can ever do,
+# whatever policy CI attaches to it: data-plane services only, never IAM.
+data "aws_iam_policy_document" "workload_boundary" {
+  statement {
+    sid = "WorkloadServices"
+    actions = [
+      "s3:*",
+      "logs:*",
+      "glue:*",
+      "athena:*",
+      "cloudwatch:PutMetricData",
+      "ecr:GetAuthorizationToken",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:BatchCheckLayerAvailability",
+      "ec2:CreateNetworkInterface",
+      "ec2:DeleteNetworkInterface",
+      "ec2:Describe*",
+      "lambda:InvokeFunction",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "NeverTouchState"
+    effect    = "Deny"
+    actions   = ["s3:*"]
+    resources = [aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"]
+  }
+}
+
+resource "aws_iam_policy" "workload_boundary" {
+  name        = "zz-workload-boundary"
+  path        = "/zz/"
+  description = "Permissions boundary for every role infra/main creates (D37)."
+  policy      = data.aws_iam_policy_document.workload_boundary.json
+}

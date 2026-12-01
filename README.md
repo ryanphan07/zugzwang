@@ -2,7 +2,7 @@
 
 When should you stop playing chess for the night? Zugzwang measures whether tilt is real across Lichess's open game database, finds which kinds of losses tilt players (blunders, time trouble, cheeky openings and traps, opponents who drag out a won game), and gives signed-in Chess.com and Lichess players a personal tilt profile and a nudge between games.
 
-**Status:** early build (phase Z1). See [docs/plan.md](docs/plan.md) for the plan and [docs/STATUS.md](docs/STATUS.md) for where things stand. Results will appear in [METRICS.md](METRICS.md).
+**Status:** early build (phase Z2: AWS foundation). See [docs/plan.md](docs/plan.md) for the plan and [docs/STATUS.md](docs/STATUS.md) for where things stand. Results will appear in [METRICS.md](METRICS.md).
 
 Zugzwang is not affiliated with Chess.com or Lichess.
 
@@ -27,6 +27,9 @@ make spark-local IN=data/personal/chesscom/parquet OUT=data/personal/chesscom/sp
 make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per day vs Lichess's Hugging Face copy
 ```
 `make my-history` reads only the two configured accounts, one request at a time, and writes Parquet under `data/personal/<site>/parquet` (git-ignored); opponents appear only as salted hashes. Rerunning it fetches only the Chess.com archive list and the current month, and gives the same Parquet. `make reconcile` reads Parquet footers and date statistics from Hugging Face with range requests (at most 200 MB) and exits non-zero if any day's counts differ.
+
+## Infrastructure
+AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms) that CI plans on every pull request. Nothing is applied until Ryan runs the bootstrap and approves the `aws-apply` environment; priced resources are listed in [docs/budget.md](docs/budget.md).
 
 ## How it's built
 Ryan designs and directs the work; Claude Code implements it in scoped sessions, one pull request each, reviewed before merge. Decisions and their tradeoffs are in [docs/decisions.md](docs/decisions.md).
