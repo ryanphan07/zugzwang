@@ -19,6 +19,15 @@ make build         # bin/zugzwang
 make spark-local IN=<parquet dir> OUT=<dir>   # the PySpark sessions job on parser output
 ```
 
+### Your own history and the count check
+Set `ZZ_CONTACT_EMAIL`, `ZZ_PLAYER_SALT`, `ZZ_CHESSCOM_USER` and `ZZ_LICHESS_USER` in `.env` (see `.env.example`), then:
+```
+make my-history                 # both sites; SITE=chesscom or SITE=lichess for one
+make spark-local IN=data/personal/chesscom/parquet OUT=data/personal/chesscom/spark
+make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per day vs Lichess's Hugging Face copy
+```
+`make my-history` reads only the two configured accounts, one request at a time, and writes Parquet under `data/personal/<site>/parquet` (git-ignored); opponents appear only as salted hashes. Rerunning it fetches only the Chess.com archive list and the current month, and gives the same Parquet. `make reconcile` reads Parquet footers and date statistics from Hugging Face with range requests (at most 200 MB) and exits non-zero if any day's counts differ.
+
 ## How it's built
 Ryan designs and directs the work; Claude Code implements it in scoped sessions, one pull request each, reviewed before merge. Decisions and their tradeoffs are in [docs/decisions.md](docs/decisions.md).
 

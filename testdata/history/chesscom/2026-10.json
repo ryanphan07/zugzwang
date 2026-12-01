@@ -1,0 +1,200 @@
+{
+ "games": [
+  {
+   "url": "https://www.chess.com/game/live/100000000001",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.10.03\"]\n[Round \"-\"]\n[White \"zzfx_me\"]\n[Black \"zzfx_oak\"]\n[Result \"1-0\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.10.03\"]\n[UTCTime \"18:02:11\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"180+2\"]\n[Termination \"zzfx_me won by resignation\"]\n[StartTime \"18:02:11\"]\n[EndDate \"2026.10.03\"]\n[EndTime \"18:02:11\"]\n[Link \"https://www.chess.com/game/live/100000000001\"]\n\n1. e4 {[%clk 0:03:01.9]} 1... e5 {[%clk 0:03:00.8]} 2. Nf3 {[%clk 0:02:58.2]} 2... Nc6 {[%clk 0:02:55.0]} 3. Bc4 {[%clk 0:02:50.7]} 3... Bc5 {[%clk 0:02:41.3]} 1-0\n",
+   "time_control": "180+2",
+   "end_time": 1790000001,
+   "rated": true,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000001",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "blitz",
+   "rules": "chess",
+   "white": {
+    "rating": 800,
+    "result": "win",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "resigned",
+    "@id": "https://api.chess.com/pub/player/zzfx_oak",
+    "username": "zzfx_oak",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  },
+  {
+   "url": "https://www.chess.com/game/live/100000000002",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.10.03\"]\n[Round \"-\"]\n[White \"zzfx_elm\"]\n[Black \"zzfx_me\"]\n[Result \"1-0\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.10.03\"]\n[UTCTime \"18:15:40\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"60\"]\n[Termination \"zzfx_elm won on time\"]\n[StartTime \"18:15:40\"]\n[EndDate \"2026.10.03\"]\n[EndTime \"18:15:40\"]\n[Link \"https://www.chess.com/game/live/100000000002\"]\n\n1. e4 {[%clk 0:00:59.1]} 1... e5 {[%clk 0:00:58.0]} 2. Nf3 {[%clk 0:00:50.2]} 2... Nc6 {[%clk 0:00:30.4]} 3. Bc4 {[%clk 0:00:41.0]} 3... Bc5 {[%clk 0:00:05.3]} 1-0\n",
+   "time_control": "60",
+   "end_time": 1790000002,
+   "rated": true,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000002",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "bullet",
+   "rules": "chess",
+   "white": {
+    "rating": 800,
+    "result": "win",
+    "@id": "https://api.chess.com/pub/player/zzfx_elm",
+    "username": "zzfx_elm",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "timeout",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  },
+  {
+   "url": "https://www.chess.com/game/live/100000000003",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.10.04\"]\n[Round \"-\"]\n[White \"zzfx_me\"]\n[Black \"zzfx_ash\"]\n[Result \"1-0\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.10.04\"]\n[UTCTime \"09:00:00\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"600\"]\n[Termination \"zzfx_me won - game abandoned\"]\n[StartTime \"09:00:00\"]\n[EndDate \"2026.10.04\"]\n[EndTime \"09:00:00\"]\n[Link \"https://www.chess.com/game/live/100000000003\"]\n\n1. e4 {[%clk 0:09:58.0]} 1... e5 {[%clk 0:09:50.0]} 2. Nf3 {[%clk 0:09:41.5]} 2... Nc6 {[%clk 0:09:30.0]} 1-0\n",
+   "time_control": "600",
+   "end_time": 1790000003,
+   "rated": true,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000003",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "rapid",
+   "rules": "chess",
+   "white": {
+    "rating": 800,
+    "result": "win",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "abandoned",
+    "@id": "https://api.chess.com/pub/player/zzfx_ash",
+    "username": "zzfx_ash",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  },
+  {
+   "url": "https://www.chess.com/game/daily/100000000004",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.10.05\"]\n[Round \"-\"]\n[White \"zzfx_me\"]\n[Black \"zzfx_yew\"]\n[Result \"0-1\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.10.05\"]\n[UTCTime \"10:00:00\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"1/86400\"]\n[Termination \"zzfx_yew won by resignation\"]\n[StartTime \"10:00:00\"]\n[EndDate \"2026.10.05\"]\n[EndTime \"10:00:00\"]\n[Link \"https://www.chess.com/game/daily/100000000004\"]\n\n1. e4 1... e5 2. Nf3 2... Nc6 0-1\n",
+   "time_control": "1/86400",
+   "end_time": 1790000004,
+   "rated": true,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000004",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "daily",
+   "rules": "chess",
+   "white": {
+    "rating": 800,
+    "result": "resigned",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "win",
+    "@id": "https://api.chess.com/pub/player/zzfx_yew",
+    "username": "zzfx_yew",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  },
+  {
+   "url": "https://www.chess.com/game/live/100000000005",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.10.06\"]\n[Round \"-\"]\n[White \"zzfx_fir\"]\n[Black \"zzfx_me\"]\n[Result \"0-1\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.10.06\"]\n[UTCTime \"11:00:00\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"180\"]\n[Termination \"zzfx_me won by checkmate\"]\n[StartTime \"11:00:00\"]\n[EndDate \"2026.10.06\"]\n[EndTime \"11:00:00\"]\n[Link \"https://www.chess.com/game/live/100000000005\"]\n\n1. e4 {[%clk 0:03:00]} 1... e5 {[%clk 0:03:00]} 2. Nf3 {[%clk 0:02:59]} 2... Nc6 {[%clk 0:02:58]} 0-1\n",
+   "time_control": "180",
+   "end_time": 1790000005,
+   "rated": true,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000005",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "blitz",
+   "rules": "chess960",
+   "white": {
+    "rating": 800,
+    "result": "checkmated",
+    "@id": "https://api.chess.com/pub/player/zzfx_fir",
+    "username": "zzfx_fir",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "win",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  },
+  {
+   "url": "https://www.chess.com/game/live/100000000006",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.10.07\"]\n[Round \"-\"]\n[White \"zzfx_me\"]\n[Black \"zzfx_oak\"]\n[Result \"1/2-1/2\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.10.07\"]\n[UTCTime \"12:00:00\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"300\"]\n[Termination \"Game drawn by agreement\"]\n[StartTime \"12:00:00\"]\n[EndDate \"2026.10.07\"]\n[EndTime \"12:00:00\"]\n[Link \"https://www.chess.com/game/live/100000000006\"]\n\n1. e4 1... e5 2. Nf3 2... Nc6 1/2-1/2\n",
+   "time_control": "300",
+   "end_time": 1790000006,
+   "rated": true,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000006",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "blitz",
+   "rules": "chess",
+   "white": {
+    "rating": 800,
+    "result": "agreed",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "agreed",
+    "@id": "https://api.chess.com/pub/player/zzfx_oak",
+    "username": "zzfx_oak",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  },
+  {
+   "url": "https://www.chess.com/game/live/100000000007",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.10.08\"]\n[Round \"-\"]\n[White \"zzfx_me\"]\n[Black \"zzfx_elm\"]\n[Result \"1-0\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.10.08\"]\n[UTCTime \"13:00:00\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"180\"]\n[Termination \"zzfx_me won by resignation\"]\n[StartTime \"13:00:00\"]\n[EndDate \"2026.10.08\"]\n[EndTime \"13:00:00\"]\n[Link \"https://www.chess.com/game/live/100000000007\"]\n\n1. e4 {[%clk 0:03:00]} 1... e5 {[%clk 0:03:00]} 2. Nf3 {[%clk 0:02:59]} 2... Nc6 {[%clk 0:02:58]} 1-0\n",
+   "time_control": "180",
+   "end_time": 1790000007,
+   "rated": false,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000007",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "blitz",
+   "rules": "chess",
+   "white": {
+    "rating": 800,
+    "result": "win",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "resigned",
+    "@id": "https://api.chess.com/pub/player/zzfx_elm",
+    "username": "zzfx_elm",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  }
+ ]
+}

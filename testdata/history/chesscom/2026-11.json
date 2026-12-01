@@ -1,0 +1,32 @@
+{
+ "games": [
+  {
+   "url": "https://www.chess.com/game/live/100000000008",
+   "pgn": "[Event \"Live Chess\"]\n[Site \"Chess.com\"]\n[Date \"2026.11.02\"]\n[Round \"-\"]\n[White \"zzfx_ash\"]\n[Black \"zzfx_me\"]\n[Result \"1/2-1/2\"]\n[CurrentPosition \"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -\"]\n[Timezone \"UTC\"]\n[ECO \"C50\"]\n[ECOUrl \"https://www.chess.com/openings/Synthetic-Opening\"]\n[UTCDate \"2026.11.02\"]\n[UTCTime \"20:30:00\"]\n[WhiteElo \"800\"]\n[BlackElo \"810\"]\n[TimeControl \"300\"]\n[Termination \"Game drawn by repetition\"]\n[StartTime \"20:30:00\"]\n[EndDate \"2026.11.02\"]\n[EndTime \"20:30:00\"]\n[Link \"https://www.chess.com/game/live/100000000008\"]\n\n1. e4 {[%clk 0:04:59.5]} 1... e5 {[%clk 0:04:58.4]} 2. Nf3 {[%clk 0:04:57.0]} 2... Nc6 {[%clk 0:04:50.2]} 3. Bc4 {[%clk 0:04:40.0]} 3... Bc5 {[%clk 0:04:31.9]} 1/2-1/2\n",
+   "time_control": "300",
+   "end_time": 1790000008,
+   "rated": true,
+   "tcn": "mC0Kgv5Q",
+   "uuid": "00000000-0000-4000-8000-100000000008",
+   "initial_setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "fen": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -",
+   "time_class": "blitz",
+   "rules": "chess",
+   "white": {
+    "rating": 800,
+    "result": "repetition",
+    "@id": "https://api.chess.com/pub/player/zzfx_ash",
+    "username": "zzfx_ash",
+    "uuid": "00000000-0000-4000-8000-00000000000a"
+   },
+   "black": {
+    "rating": 810,
+    "result": "repetition",
+    "@id": "https://api.chess.com/pub/player/zzfx_me",
+    "username": "zzfx_me",
+    "uuid": "00000000-0000-4000-8000-00000000000b"
+   },
+   "eco": "https://www.chess.com/openings/Synthetic-Opening"
+  }
+ ]
+}
