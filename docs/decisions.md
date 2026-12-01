@@ -246,3 +246,9 @@ Decision: data/personal/ (Ryan's Chess.com and Lichess history, which includes h
 Alternative: cut personal history at 2026-10-31; a guard in the sessions job now.
 Why: the holdout must be untouched population data; Ryan's own games are a handful against millions and are read only for his profile. A guard in the sessions job would block the documented `make spark-local` on personal Parquet.
 Tradeoff: until the estimator guard exists, the rule is enforced by review and by the fact that personal data stays local while population runs read S3.
+
+## D42 — 2026-12-01 — Estimator sums in exact decimal so reruns are identical (implements D30)
+Decision: spark/zugzwang/estimate.py sums residuals and deviations as decimal(38,18) (the baseline mean, per-player sums, group totals and weighted bootstrap sums) and converts to float only after the sums. A test checks that the result does not change when the input is coalesced to one partition or repartitioned two other ways.
+Alternative: compare results with a tolerance in the test; sort before summing.
+Why: double addition is not associative, so Spark's sums depended on which task finished first. CI (PR #6) got H1 estimates that differed in the 15th digit between two runs on the same data, which breaks D30's promise of identical reruns on any cluster. Decimal sums are exact, so their order cannot matter; a tolerance would hide the problem; sorting inside Spark does not fix the order of partial sums.
+Tradeoff: residuals are rounded to 18 decimal places before summing (far below their precision), and decimal sums are slower than double sums; under ANSI mode an overflow would fail loudly, which needs sums above 10^20.

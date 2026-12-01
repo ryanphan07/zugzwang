@@ -91,6 +91,14 @@ def test_bootstrap_reruns_are_identical(spark):
     assert est.estimate(df, replicates=100) == est.estimate(df, replicates=100)
 
 
+def test_estimate_does_not_depend_on_partitioning(spark):
+    # Sums are exact, so the order rows reach each aggregate cannot change a result bit.
+    df = population(spark, 3, players=60)
+    one = est.estimate(df.coalesce(1), replicates=50)
+    assert one == est.estimate(df.repartition(7, "player_key"), replicates=50)
+    assert one == est.estimate(df.orderBy(F.desc("residual")).repartition(3), replicates=50)
+
+
 def test_poisson_weights_have_mean_and_variance_one(spark):
     w = spark.range(20000).select(est.poisson_weight(F.lit("player"), F.col("id")).alias("w"))
     row = w.agg(F.avg("w").alias("m"), F.var_samp("w").alias("v")).first()
