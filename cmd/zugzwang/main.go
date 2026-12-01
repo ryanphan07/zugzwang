@@ -21,8 +21,8 @@ import (
 
 const usage = `usage:
   zugzwang version
-  zugzwang sample -month YYYY-MM [-days n]
-  zugzwang parse -in FILE.pgn[.zst] -out DIR [-workers n]`
+  zugzwang sample -month YYYY-MM [-days n] [-allow-holdout]
+  zugzwang parse -in FILE.pgn[.zst] -out DIR [-workers n] [-max-error-share f]`
 
 var errUsage = errors.New(usage)
 
@@ -59,6 +59,7 @@ func runSample(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("sample", flag.ContinueOnError)
 	month := fs.String("month", "", "month of the database file, YYYY-MM")
 	days := fs.Int("days", 3, "number of days to keep from the start of the month")
+	allowHoldout := fs.Bool("allow-holdout", false, "allow the holdout month "+sample.HoldoutMonth+" (the Z2 holdout run only, D23)")
 	if err := fs.Parse(args); err != nil || *month == "" || fs.NArg() > 0 {
 		return errUsage
 	}
@@ -71,7 +72,7 @@ func runSample(ctx context.Context, args []string) error {
 	}
 
 	start := time.Now()
-	res, err := sample.Run(ctx, sources.New(cfg.ContactEmail), sample.Options{Month: *month, Days: *days, DataDir: cfg.DataDir})
+	res, err := sample.Run(ctx, sources.New(cfg.ContactEmail), sample.Options{Month: *month, Days: *days, DataDir: cfg.DataDir, AllowHoldout: *allowHoldout})
 	if err != nil {
 		return fmt.Errorf("sample: %w (bytes_streamed=%d games=%d)", err, res.BytesStreamed, res.Games)
 	}
@@ -85,6 +86,7 @@ func runParse(ctx context.Context, args []string) error {
 	in := fs.String("in", "", "input .pgn or .pgn.zst file")
 	out := fs.String("out", "", "output directory for Parquet files")
 	workers := fs.Int("workers", 0, "parser goroutines; 0 means GOMAXPROCS")
+	maxShare := fs.Float64("max-error-share", parse.DefaultMaxErrorShare, "fail, leaving -out unchanged, if more than this share of games fail to parse (D27)")
 	if err := fs.Parse(args); err != nil || *in == "" || *out == "" || fs.NArg() > 0 {
 		return errUsage
 	}
@@ -97,9 +99,9 @@ func runParse(ctx context.Context, args []string) error {
 	}
 
 	start := time.Now()
-	st, err := parse.File(ctx, *in, *out, parse.Options{Salt: cfg.PlayerSalt, Workers: *workers})
+	st, err := parse.File(ctx, *in, *out, parse.Options{Salt: cfg.PlayerSalt, Workers: *workers, MaxErrorShare: *maxShare})
 	if err != nil {
-		return fmt.Errorf("parse: %w (games_read=%d)", err, st.GamesRead)
+		return fmt.Errorf("parse: %w (games_read=%d parse_errors=%d)", err, st.GamesRead, st.ParseErrors)
 	}
 	fmt.Printf("games_read=%d\nrows_written=%d\n", st.GamesRead, st.RowsWritten)
 	for _, r := range []features.DropReason{features.DropVariant, features.DropBot, features.DropNoResult, features.DropNoClock} {

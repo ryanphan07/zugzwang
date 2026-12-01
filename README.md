@@ -12,10 +12,11 @@ Zugzwang is not affiliated with Chess.com or Lichess.
 - Everything runs on AWS through Terraform, on the free plan.
 
 ## Develop
-Requires Go 1.24.
+Requires Go 1.24 and Docker (the Spark checks run in a container). On WSL Ubuntu, first run `sudo apt install -y build-essential`: `go test -race` needs cgo and a C compiler.
 ```
-make check   # gofmt, go vet, go test -race
-make build   # bin/zugzwang
+make check         # gofmt, go vet, go test -race, then ruff and pytest for spark/ in Docker
+make build         # bin/zugzwang
+make spark-local IN=<parquet dir> OUT=<dir>   # the PySpark sessions job on parser output
 ```
 
 ## How it's built

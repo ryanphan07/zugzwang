@@ -1,39 +1,40 @@
 # Status
-Last session: 2026-11-30, Z1-S1 (PR #1)
+Last session: 2026-11-30, Z1-S2 (PR #3)
 
 ## Phase & state
-Z1 (D1-D16): in progress. Sample download and parser built and run on one real day.
-Z1: S1 sample + parser [x] (PR #1, awaiting review)  S2 analysis plan + local PySpark [ ]  S3 history readers + reconcile + dry run [ ]  plan approved [ ]  Chess.com OAuth applied [x] (2026-11-30)
+Z1 (D1-D16): in progress. Analysis plan final (awaiting approval by merge); local PySpark job and estimators built; smoke run on one real day.
+Z1: S1 sample + parser [x] (PR #1)  S2 analysis plan + local PySpark [x] (PR #3, awaiting review)  S3 history readers + reconcile + dry run [ ]  plan approved [ ]  Chess.com OAuth applied [x] (2026-11-30, awaiting approval)
 
 ## Done this session
-- internal/{pgn,features,parquetout,sample}, cmd/zugzwang `sample` and `parse`, `make sample`, `make parse` (+ tests).
-- internal/sources (HTTP client), internal/config (.env), internal/parse (pipeline), internal/testflag; testdata/pgn (18), testdata/golden.
-- go.mod/go.sum: klauspost/compress, parquet-go. docs/decisions.md D17-D21, METRICS.md Pipeline rows, CLAUDE.md Commands and phase line.
-- Fixed (a9dd666): the first real parse wrote 0 rows because current files write Site as `lichess.org/game/<id>`.
-- Resolved: `make check` now passes in Ryan's WSL environment.
+- docs/analysis-plan.md rewritten (D23-D30); docs/decisions.md D23-D32; CLAUDE.md Commands; README WSL `build-essential` note; .env.example ZZ_SPARK_DRIVER_MEMORY.
+- internal/parse, cmd/zugzwang: `-max-error-share` (default 0.01), fail on 0 games, log cap 20 (D27). Resolved: the parse.go:177 open issue. internal/sample: HoldoutMonth guard, `-allow-holdout` (D23).
+- testdata/parquet/fixtures/part-00000.parquet + TestParquetFixture (Spark reads it). Resolved: "Spark reading the Parquet" not verified. testdata/pgn/04 Event is now Rated Bullet; goldens byte-identical.
+- spark/: pyproject + uv.lock, Dockerfile, zugzwang/{sessions,traps,estimate}.py, 35 pytest tests. Makefile spark-check, spark-local, check = lint test spark-check; CI jobs go and spark.
+- Resolved: the months, trap list, effect floor and UltraBullet question (D23-D26).
 
 ## Deviations from brief
-- Extra packages: sources (required by CLAUDE.md), config (loads .env without overriding set variables), parse (pipeline), testflag (so `-update` works across `./internal/...`).
-- D21: UltraBullet counts as bullet; correspondence drops as no_clock; a game with any move lacking %clk drops; moves_san is bare space-separated SAN; DAYS cannot cover a whole month.
-- data/raw/ holds Lichess's PGN, so it contains usernames; "no username in data/" holds for parser output only.
-- 18 hand-written fixtures. Parse ran twice on the real sample (before and after the fix); METRICS has the second. Drop rows count games, not rows.
-- parquet-go held at v0.25.1 (D19) and brings indirect modules.
+- Glue 6.0 is the newest on the AWS release notes page: pyspark 4.1.1, Python 3.13, Java 17, python:3.13-slim-bookworm (D31), not Glue 5.0.
+- Image installs dependencies only (`uv sync --frozen --no-install-project`); make mounts the repo read-only. Containers run as root (Hadoop rejects a UID without a passwd entry); spark-local chowns OUT back to the host user.
+- `make parse` on the concatenated fixtures now fails by design (1 unreadable game in 18 > 1%); the golden test passes `MaxErrorShare` 0.1 and the golden rows are unchanged.
+- Brief left open, chosen and written into the plan: loss-type family evaluates bullet and blitz games after a loss (previous loss at any speed); Holm runs over the types computed; the winner's row of a Rules infraction game stays; a player who never moved used 0 s (base_seconds if lost on time); UltraBullet games are never baseline games.
+- summary.json also holds overlap_excluded and session_gap_s. The estimators have no CLI yet (no real-data run until Z2).
 
 ## Checks
-- `make check` (lint, `go test -race ./...`): pass. `go test -race -count=1 -v ./...`: 34 top-level tests pass, 156 including subtests, 0 fail, 0 skip.
-- `go test ./internal/pgn -fuzz '^FuzzParse$' -fuzztime 45s`: pass, 7447657 execs (at 9409909's parser, before the Site fix).
-- `make parse` on the concatenated fixtures, run twice: identical sha256.
-- Real output, pyarrow script (not committed): 6024142 distinct (game_id, color); 0 values outside the allowed shape in game_id, player_key, opponent_key, color, speed, eco, moves_san; utc_start 2026-10-01 00:00:00 to 23:59:59 UTC; 7 files, 1177258605 bytes (`stat`).
+- `make check`: lint pass; `go test -race -count=1 -v ./...` 38 top-level tests, 165 including subtests, 0 fail; spark-check ruff pass, pytest 35 passed.
+- Trap-table test failed with the plan's Bongcloud side edited to black, passed after the revert.
+- `zugzwang parse` on concatenated fixtures: exit 1, "1 of 18 games failed to parse". `make sample MONTH=2026-11`: refused, nothing downloaded.
+- Smoke run, `make spark-local` on 2026-10 day 1 at 1227ed1: 6024142 rows read, 6024066 written, 76 excluded (rules_infraction_loss), 680064 players, 1659498 sessions, 638831 H1 and 39288 H2 treated, 31920 overlap-excluded, 150.6 s (METRICS.md). Fit in a 4g driver. One day, so sessions are cut at midnight.
+- CI: see the PR checks.
 
 ## Not verified
-- Spark reading the Parquet (read only by parquet-go and pyarrow). Rerun idempotency and 429 handling are tested on fixtures and a local server only.
-- The no-names check on real output is by column shape; it did not search for each username. opening and termination are copied from their headers.
+- The job on Glue (Z2). Rerunning spark-local on the same OUT (overwrite mode) was not tested. No estimator has run on real data (by design).
 
 ## Open issues and questions
-- internal/parse/parse.go:177: if a format change breaks every game, parse exits 0, replaces OUT with an empty file and logs a line per game. Should a high error share fail the run?
+- Planning: the loss-type family evaluates bullet and blitz only (docs/analysis-plan.md, Hypotheses). Change before merging if rapid and classical should count.
 - internal/parquetout/parquetout.go:86: a crash during the output swap leaves partial output until a rerun. Duplicate games within one input are not removed.
-- Z1-S2: discovery and holdout months, trap-opening list and effect floor are not fixed. 2026-10 day 1 has now been parsed (counts, speeds, dates seen; no outcomes), which matters if it is picked as holdout. Decide whether bullet excludes UltraBullet.
-- data/ keeps the sample and its Parquet on disk (sizes above and in METRICS.md); delete when no longer needed.
+- data/ holds the sample, its Parquet and data/spark/2026-10-d1 (sample and Parquet sizes in METRICS.md); Z1-S3 deletes it.
+- CI's spark job builds the image from scratch every run (no layer cache).
+- LSP: Pyright cannot resolve pyspark (no host venv); `make spark-check` is the gate.
 
 ## Suggested next session
-Z1-S2: analysis plan and local PySpark.
+Z1-S3: Chess.com and Lichess history readers, Hugging Face reconciliation and the dry run on 2026-10 days.

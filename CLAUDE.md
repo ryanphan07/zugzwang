@@ -38,13 +38,15 @@ Go 1.24 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 hos
 ```
 make lint            # gofmt check + go vet
 make test            # go test -race ./...
-make check           # lint then test; the gate before every commit
-make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL)
-make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT)
-go test ./internal/... -update          # rewrite testdata/golden/; every internal test package imports internal/testflag
+make check           # lint, test, spark-check; the gate before every commit (needs Docker)
+make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL); refuses the holdout month (D23)
+make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)
+make spark-check     # build the Spark image (Glue 6.0's Spark and Python, D31); ruff and pytest in it
+make spark-local IN=<parquet dir> OUT=<dir>   # sessions job in Docker: OUT/player_games and OUT/summary.json (counts only)
+go test ./internal/... -update          # rewrite testdata/golden/ and testdata/parquet/fixtures/; every internal test package imports internal/testflag
 ```
 `make sample` and `make parse` read `.env` through `internal/config`; variables already set win.
-Targets added later (each arrives with the session that builds it; update this list then): `make my-history` (Ryan's two accounts only), `make spark-local`, `make reconcile`.
+Targets added later (each arrives with the session that builds it; update this list then): `make my-history` (Ryan's two accounts only), `make reconcile`.
 
 ## Burst plan
 One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's job-search plan: Z1 Burst 2, Z2 Burst 3, Z3 Burst 4, Z4 Burst 5.

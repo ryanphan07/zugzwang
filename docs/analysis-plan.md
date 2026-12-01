@@ -1,51 +1,125 @@
 # Analysis plan
 
-**Status: DRAFT, not approved.** Z1 session 2 turns this into the final plan and Ryan approves it before any full-month run (D9). Until then every number below is a proposed default. After approval, changes need a decisions entry written before the run they affect.
+**Status: approved by Ryan on merge of the Z1-S2 PR. After that it changes only through a decisions entry written before the run it affects (D9).**
+
+This plan fixes the data, definitions, hypotheses, tests and thresholds before any full-month run. The code that applies it is `spark/zugzwang/sessions.py` (the per-game table) and `spark/zugzwang/estimate.py` (the estimators). Decisions D23-D32 record why each choice was made.
 
 ## Data
-- Discovery month: [YYYY-MM, to fill in Z1-S2; a recent full month]. Holdout month: [YYYY-MM, the month after]. The holdout is not opened until the discovery analysis is final.
-- Standard rated games only; games with a BOT on either side are dropped; games before April 2017 have no clocks and are not used.
-- Lichess's Hugging Face Parquet copy must match the parser's game count per day exactly.
+- **Discovery month: 2026-10. Holdout month: 2026-11 (D23).** The holdout month is not downloaded, sampled or reconciled before the Z2 holdout run; `make sample` refuses it without `-allow-holdout`. 2026-10 day 1 was parsed in Z1, so 2026-10 can only be the discovery month.
+- Source: Lichess's monthly standard rated PGN files (CC0). Lichess's Hugging Face Parquet copy must match the parser's game count per day exactly (checked in Z1-S3).
+- The parser drops variants, games with a BOT on either side, games with no result, and games with no moves or any move without a clock reading (D21). A parse run fails if more than 1% of games fail to parse (D27).
+- The same code runs once on the discovery month and once on the holdout month. The holdout is run only after the discovery analysis is final.
 
-## Definitions
+## Row definitions the plan relies on (D21)
+The parser writes one row per player per game, keyed by (game_id, color).
+
+| Column | Definition |
+| --- | --- |
+| game_id | The 8-character suffix of the Lichess Site header |
+| player_key | Hex sha256 of a secret salt followed by the lowercased username (D17) |
+| utc_start | UTCDate and UTCTime, microseconds, UTC |
+| base_seconds, increment_seconds | From TimeControl |
+| rating, opponent_rating | Pre-game ratings from WhiteElo and BlackElo |
+| score | 1 for a win, 0.5 for a draw, 0 for a loss |
+| termination | The Termination header as written (Normal, Time forfeit, Abandoned, Rules infraction, Unterminated) |
+| plies | Half-moves played |
+| clock_start_s | The player's first clock reading; null if they never moved |
+| clock_end_s | The player's last clock reading; null if they never moved |
+| lost_on_time | The player lost and termination is Time forfeit |
+| mated | The player lost and the last move is marked # (checkmate) |
+| moves_san | The moves alone, space-separated SAN, without move numbers, comments or result |
+
+A **move** in this plan is a full move: a player's number of moves is ceil(plies / 2) for white and floor(plies / 2) for black, and "within n moves" means plies <= 2n.
+
+## Speed classes (D24)
+From Lichess's estimate, base + 40 x increment, in seconds:
+
+| speed_class | Estimate |
+| --- | --- |
+| ultrabullet | under 30 |
+| bullet | 30 to 179 |
+| blitz | 180 to 479 |
+| rapid | 480 to 1499 |
+| classical | 1500 or more |
+
+The parser's `speed` column keeps D21's four speeds, where bullet includes UltraBullet; the analysis uses `speed_class`, which splits it out. UltraBullet games stay in sessions, gaps and streak counts, but are never an evaluated game for H1, H2 or the loss-type family, never a baseline game, and get no cohort curve. Bullet in every result means 30-179 s.
+
+## Exclusions
+- Losses with termination Rules infraction or Unterminated are excluded from all analysis, before sessions are built, and counted by reason. The winner's row of such a game stays.
+- Games whose requeue gap is below -60 s overlap the player's previous game (simultaneous games or a bad clock estimate). They are excluded from H2 and counted.
+
+## Definitions (D29)
 | Term | Definition |
 | --- | --- |
-| Session | A player's consecutive games with gaps under 30 minutes (sensitivity: 15 and 60) |
-| Expected score | 1 / (1 + 10^((R_opp - R_self) / 400)) from pre-game ratings; approximates Glicko-2, ignores rating deviation |
-| Residual | Actual score (1, 0.5, 0) minus expected score |
-| Baseline | The player's mean residual over games that are not after a loss in the same session |
-| Requeue gap | Seconds from the end of one game to the start of the next (game end estimated from start time plus clock use) |
-| Cohorts | Time control (bullet, blitz, rapid, classical) x rating band (400-point bands); bullet always reported on its own |
+| Expected score | 1 / (1 + 10^((opponent_rating - rating) / 400)), from pre-game ratings. It approximates Glicko-2 and ignores rating deviation. |
+| Residual | score - expected score |
+| Time used | clock_start_s - clock_end_s + increment_seconds x the player's moves. A player who lost on time has clock_end_s taken as 0. A player who never moved used nothing, or base_seconds if they lost on time. |
+| Estimated game end | utc_start + both players' time used (the two rows joined by game_id) |
+| Requeue gap | This game's utc_start minus the estimated end of the player's previous game at any speed, in seconds. Null for the player's first game in the input. |
+| Session | A player's consecutive games; a new session starts when the requeue gap is 30 minutes (1800 s) or more, or at the player's first game. Sensitivity runs at 15 and 60 minutes are exploratory. |
+| Loss streak | The number of the player's immediately preceding games in the session, at any speed, that were losses. A draw or a win ends a streak. |
+| Baseline | Per (player, speed_class): the mean residual over that player's games of that speed class that are first in their session or follow a win or draw in the session. A (player, speed_class) needs at least 10 baseline games to contribute to any estimate. |
+| Deviation | A game's residual minus its player's baseline for the game's speed class |
+| Rating band | floor(rating / 400) x 400 |
 
-## Loss types (D14; a loss can have several)
+## Loss types (D14, D28; a loss can have several)
 | Type | Rule |
 | --- | --- |
-| Blunder | One of the player's moves in the last 20 before the loss cost at least 30 points of win chance (Stockfish, fixed depth) |
-| Time trouble | Lost on time, or under 10% of the starting clock at the move that cost the game |
-| Cheeky opening or trap | Lost within 20 moves, mated within 15, or lost to an opening on the trap list (to fix here: e.g. Stafford, Englund, Halloween gambits) |
-| Humiliation | The opponent had a forced mate for at least 10 of their moves before finishing, or promoted to extra queens or underpromoted while already winning |
-| Plain | None of the above |
+| Blunder | One of the player's moves in the last 20 before the loss cost at least 30 points of win chance (Stockfish, fixed depth). Needs the engine: Z2. |
+| Time trouble | Lost on time, or the loser's clock_end_s / clock_start_s is below 0.10 at their last move |
+| Cheeky opening or trap | Lost within 20 moves (plies <= 40), mated within 15 (mated and plies <= 30), or the opponent played an opening on the trap list below. A loss with termination Abandoned never gets this type. |
+| Humiliation | The opponent had a forced mate for at least 10 of their moves before finishing, or promoted to extra queens or underpromoted while already winning. Needs the engine: Z2. |
+| Plain | A loss with none of the types above |
 
-## Hypotheses
-- H1 (primary): after 2+ consecutive losses in a session, the next game's residual is below the player's baseline. Bullet and blitz.
-- H2 (primary): after a loss followed by a requeue under 10 seconds, the next game's residual is below the player's baseline. Bullet and blitz.
-- The significance level is split between H1 and H2 (Holm).
-- Loss-type family (secondary): the next-game residual after each loss type versus after a plain loss; 4 comparisons, Holm-corrected.
-- Effect floor: a finding must exceed [1 point of expected score, to confirm] in magnitude to be reported as meaningful.
+Engine sample size: [engine sample size: fixed by a decisions entry written before the Z2 engine run (D6), from the measured cost of one Stockfish check against Lambda's free allowance; blunder and humiliation are labelled on a random sample of that size]
 
-## Method
-- 95% intervals by a bootstrap that resamples players (Poisson bootstrap in Spark).
-- Results reported per game and per player.
-- The same code runs once on the holdout month. Only results that replicate go on the public page and the resume.
+### Trap list (D26)
+Matched on moves_san with + and # removed, as an exact prefix of whole moves. A loss gets the cheeky type from this list only if the opponent is the side that plays the trap; a player who loses with their own trap does not. The list in `spark/zugzwang/traps.py` must equal this table (a test checks).
+
+| Name | SAN prefix | Played by |
+| --- | --- | --- |
+| Stafford Gambit | e4 e5 Nf3 Nf6 Nxe5 Nc6 | black |
+| Englund Gambit | d4 e5 | black |
+| Halloween Gambit | e4 e5 Nf3 Nc6 Nc3 Nf6 Nxe5 | white |
+| Fried Liver Attack | e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 | white |
+| Wayward Queen Attack | e4 e5 Qh5 | white |
+| Blackburne Shilling Gambit | e4 e5 Nf3 Nc6 Bc4 Nd4 | black |
+| Jerome Gambit | e4 e5 Nf3 Nc6 Bc4 Bc5 Bxf7 | white |
+| Latvian Gambit | e4 e5 Nf3 f5 | black |
+| Elephant Gambit | e4 e5 Nf3 d5 | black |
+| Fishing Pole | e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Ng4 | black |
+| Bongcloud | e4 e5 Ke2 | white |
+
+## Hypotheses (D30)
+- **H1 (primary):** after 2 or more consecutive losses in a session, the next game's residual is below the player's baseline. A treated game is bullet or blitz with a loss streak of at least 2.
+- **H2 (primary):** after a loss followed by a requeue under 10 seconds, the next game's residual is below the player's baseline. A treated game is bullet or blitz, its previous game in the session was a loss, its requeue gap is under 10 s, and it does not overlap.
+- **Loss-type family (secondary, pre-registered):** for each of the four loss types, the mean deviation of games that follow a loss of that type minus the mean deviation of games that follow a plain loss. An evaluated game is bullet or blitz and its previous game in the session was a loss (at any speed). Four comparisons. The family is run in full once blunder and humiliation exist (Z2); before that only time trouble and cheeky are computable, and "plain" means neither of them.
+
+## Statistics (D25, D30)
+- **Primary statistic** for H1 and H2: the mean deviation over treated games, pooled over bullet and blitz. The primary family has exactly 2 tests.
+- **Intervals:** 95% percentile bootstrap that resamples players with Poisson(1) weights, B = 1000 replicates. Each weight is drawn from xxhash64(player_key, replicate), so a rerun gives identical intervals. A player's baseline uses only their own games, so it is the same in every replicate.
+- **p-values:** two-sided z test, estimate divided by the bootstrap standard error.
+- **Multiple testing:** Holm at alpha 0.05 within the primary family (2 tests) and within the loss-type family (4 tests).
+- **Effect floor:** 0.01 of a game's score (1 percentage point of expected score, about 7 rating points between evenly matched players). A result is **meaningful** only if its Holm-adjusted test rejects at 0.05 and the absolute point estimate is at least 0.01.
+- **Confirmed:** meaningful in the discovery month and again in the holdout month, in the same direction. Only confirmed results go on the public page and the resume.
+
+## Secondary and exploratory results
+Reported with intervals and unadjusted p-values, labelled exploratory, never "confirmed":
+- Per-player means for H1 and H2 (each player's mean deviation, each player weight 1), against heavy players dominating the pooled mean.
+- H1 and H2 by speed class (bullet, blitz) and by rating band.
+- Session gaps of 15 and 60 minutes instead of 30.
+- Cohort curves: speed class x rating band, for bullet, blitz, rapid and classical (no UltraBullet curve); bullet is always reported on its own.
 
 ## Live nudge rule
-Nudge after a game when the player's estimated next-game residual, given streak, requeue gap and last loss type, is below [threshold] with an interval that excludes zero. Personal estimates are shrunk toward the cohort curve (empirical Bayes).
+Nudge after a game when the player's estimated next-game residual, given streak, requeue gap and last loss type, is below [nudge threshold: fixed by a decisions entry written before Z3 goes live, from the discovery and holdout results] with an interval that excludes zero. Personal estimates are shrunk toward the cohort curve (empirical Bayes). Nudges come only between games (D10).
 
-## Named confounds
-- Weaker opponents after rating drops (handled by expected score).
-- Players who keep playing after losses are not a random sample (within-player comparison; stated as a limitation).
-- Heavy players dominate game-level averages (per-player reporting).
-- Engine-based types rest on a sample whose size is fixed here before the run.
+## Named confounds and limits
+- Weaker opponents after rating drops: handled by expected score.
+- Players who keep playing after losses are not a random sample: the comparison is within player, and this is stated as a limitation.
+- Heavy players dominate game-level averages: per-player means are reported.
+- Engine-based types rest on a sample whose size is fixed before the Z2 engine run.
+- Estimated game ends ignore time between moves that the clock does not record, so requeue gaps are approximate; overlaps below -60 s are excluded from H2.
+- Sessions are cut at the input's edges: a one-day input cuts them at midnight UTC, a month at the month boundary.
 
 ## If H1 and H2 fail
 That is the headline ("on Lichess, most tilt is variance"), and the live tool becomes a session coach showing expected versus actual score.

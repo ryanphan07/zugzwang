@@ -1,0 +1,24 @@
+[project]
+name = "zugzwang-spark"
+version = "0.1.0"
+description = "Zugzwang's PySpark jobs: sessions, expected scores and tilt estimators (D31)."
+requires-python = "==3.13.*"
+# Pinned to AWS Glue 6.0's Spark so Z2 runs the same code on Glue (D31).
+dependencies = ["pyspark==4.1.1"]
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

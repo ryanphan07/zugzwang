@@ -21,12 +21,21 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/pgn"
 )
 
+// DefaultMaxErrorShare is the CLI's default for Options.MaxErrorShare (D27).
+const DefaultMaxErrorShare = 0.01
+
+// maxErrorLogs caps the per-game parse error lines; later errors are only counted.
+const maxErrorLogs = 20
+
 // Options configures a run.
 type Options struct {
 	Salt        string
 	Workers     int          // <= 0 means GOMAXPROCS
 	RowsPerFile int          // File only; <= 0 means parquetout.DefaultRowsPerFile
 	Logger      *slog.Logger // nil means slog.Default()
+	// MaxErrorShare is the largest share of games read that may fail to parse
+	// before File fails and leaves its output unchanged. The zero value allows none.
+	MaxErrorShare float64
 }
 
 // Stats counts games. Every game read is written, dropped or a parse error.
@@ -82,7 +91,22 @@ func File(ctx context.Context, inPath, outDir string, opts Options) (Stats, erro
 	if err != nil {
 		return stats, err
 	}
+	if err := checkErrors(stats, opts.MaxErrorShare); err != nil {
+		return stats, err // the deferred Abort keeps the earlier output
+	}
 	return stats, out.Commit()
+}
+
+// checkErrors fails a run that read no games, or whose parse errors exceed the
+// allowed share of games read: both mean the input or the parser is broken.
+func checkErrors(st Stats, maxShare float64) error {
+	if st.GamesRead == 0 {
+		return errors.New("read 0 games")
+	}
+	if share := float64(st.ParseErrors) / float64(st.GamesRead); share > maxShare {
+		return fmt.Errorf("%d of %d games failed to parse, more than the allowed share %g", st.ParseErrors, st.GamesRead, maxShare)
+	}
+	return nil
 }
 
 // Run parses every game in r. A game that cannot be parsed is counted and logged
@@ -121,6 +145,9 @@ func Run(ctx context.Context, r io.Reader, w RowWriter, opts Options) (Stats, er
 	stats, err := write(ctx, order, w, log)
 	cancel(err) // releases the reader and workers if the writer stopped early
 	wg.Wait()
+	if n := stats.ParseErrors - maxErrorLogs; n > 0 {
+		log.Warn("further games failed to parse, not logged one by one", "count", n)
+	}
 	return stats, err
 }
 
@@ -198,6 +225,9 @@ func write(ctx context.Context, order <-chan chan result, w RowWriter, log *slog
 		switch {
 		case res.err != nil:
 			stats.ParseErrors++
+			if stats.ParseErrors > maxErrorLogs {
+				continue
+			}
 			log.Warn("parse error", "game_id", res.gameID, "game_number", stats.GamesRead, "error", res.err)
 		case res.reason != "":
 			stats.Dropped[res.reason]++
