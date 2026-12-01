@@ -5,14 +5,17 @@ package parse
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -36,7 +39,15 @@ type Options struct {
 	// MaxErrorShare is the largest share of games read that may fail to parse
 	// before File fails and leaves its output unchanged. The zero value allows none.
 	MaxErrorShare float64
+	// Normalize, if set, adjusts each parsed game before rows are built (the
+	// Chess.com reader sets the game ID and maps headers to Lichess's vocabulary).
+	// An error counts as a parse error. Lichess input leaves it nil.
+	Normalize func(*pgn.Game) error
 }
+
+// StatsFile is the counts sidecar File writes next to the part files. The
+// leading underscore makes Spark skip it when it reads the directory.
+const StatsFile = "_parse_stats.json"
 
 // Stats counts games. Every game read is written, dropped or a parse error.
 type Stats struct {
@@ -44,6 +55,9 @@ type Stats struct {
 	RowsWritten int
 	ParseErrors int
 	Dropped     map[features.DropReason]int
+	// GamesByDate counts every game read (kept, dropped or failed) by its
+	// UTCDate header, YYYY.MM.DD; a missing or unreadable date counts under "".
+	GamesByDate map[string]int
 }
 
 // RowWriter receives rows from a single goroutine.
@@ -55,6 +69,7 @@ type result struct {
 	rows   []features.Row
 	reason features.DropReason
 	gameID string
+	date   string
 	err    error
 }
 
@@ -63,7 +78,8 @@ type job struct {
 	out chan<- result
 }
 
-// File parses a .pgn or .pgn.zst file into Parquet files in outDir.
+// File parses a .pgn or .pgn.zst file into Parquet files in outDir and writes
+// the run's counts to outDir/StatsFile.
 func File(ctx context.Context, inPath, outDir string, opts Options) (Stats, error) {
 	f, err := os.Open(inPath)
 	if err != nil {
@@ -81,6 +97,16 @@ func File(ctx context.Context, inPath, outDir string, opts Options) (Stats, erro
 		r = dec
 	}
 
+	stats, err := ToDir(ctx, r, outDir, opts)
+	if err != nil {
+		return stats, err
+	}
+	return stats, writeStats(outDir, stats)
+}
+
+// ToDir parses a PGN stream into Parquet files in outDir, replacing earlier part
+// files only on success (D20, D27).
+func ToDir(ctx context.Context, r io.Reader, outDir string, opts Options) (Stats, error) {
 	out, err := parquetout.New(outDir, opts.RowsPerFile)
 	if err != nil {
 		return Stats{}, err
@@ -95,6 +121,27 @@ func File(ctx context.Context, inPath, outDir string, opts Options) (Stats, erro
 		return stats, err // the deferred Abort keeps the earlier output
 	}
 	return stats, out.Commit()
+}
+
+// writeStats replaces outDir/StatsFile. It holds counts and dates only.
+// shortcut: written after the part files are swapped in, so a crash between
+// the two leaves the previous run's counts until a rerun.
+func writeStats(outDir string, st Stats) error {
+	data, err := json.MarshalIndent(struct {
+		GamesRead   int                         `json:"games_read"`
+		RowsWritten int                         `json:"rows_written"`
+		ParseErrors int                         `json:"parse_errors"`
+		Dropped     map[features.DropReason]int `json:"dropped"`
+		GamesByDate map[string]int              `json:"games_read_by_utc_date"`
+	}{st.GamesRead, st.RowsWritten, st.ParseErrors, st.Dropped, st.GamesByDate}, "", "  ")
+	if err != nil {
+		return err
+	}
+	temp := filepath.Join(outDir, "."+StatsFile+".tmp")
+	if err := os.WriteFile(temp, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("write parse stats: %w", err)
+	}
+	return os.Rename(temp, filepath.Join(outDir, StatsFile))
 }
 
 // checkErrors fails a run that read no games, or whose parse errors exceed the
@@ -138,7 +185,7 @@ func Run(ctx context.Context, r io.Reader, w RowWriter, opts Options) (Stats, er
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			work(ctx, jobs, opts.Salt)
+			work(ctx, jobs, opts.Salt, opts.Normalize)
 		}()
 	}
 
@@ -178,31 +225,38 @@ func read(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, jobs
 	}
 }
 
-func work(ctx context.Context, jobs <-chan job, salt string) {
+func work(ctx context.Context, jobs <-chan job, salt string, normalize func(*pgn.Game) error) {
 	for {
 		select {
 		case j, ok := <-jobs:
 			if !ok {
 				return
 			}
-			j.out <- process(j.raw, salt)
+			j.out <- process(j.raw, salt, normalize)
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func process(raw []byte, salt string) result {
+func process(raw []byte, salt string, normalize func(*pgn.Game) error) result {
 	g, err := pgn.Parse(raw)
+	date := g.Headers["UTCDate"]
+	if _, bad := time.Parse("2006.01.02", date); bad != nil {
+		date = "" // never echo an unreadable header value
+	}
+	if err == nil && normalize != nil {
+		err = normalize(g)
+	}
 	if err != nil {
-		return result{gameID: g.ID, err: err}
+		return result{gameID: g.ID, date: date, err: err}
 	}
 	rows, reason, err := features.Rows(g, salt)
-	return result{rows: rows, reason: reason, gameID: g.ID, err: err}
+	return result{rows: rows, reason: reason, gameID: g.ID, date: date, err: err}
 }
 
 func write(ctx context.Context, order <-chan chan result, w RowWriter, log *slog.Logger) (Stats, error) {
-	stats := Stats{Dropped: map[features.DropReason]int{}}
+	stats := Stats{Dropped: map[features.DropReason]int{}, GamesByDate: map[string]int{}}
 	for {
 		var next chan result
 		var ok bool
@@ -222,6 +276,7 @@ func write(ctx context.Context, order <-chan chan result, w RowWriter, log *slog
 		}
 
 		stats.GamesRead++
+		stats.GamesByDate[res.date]++
 		switch {
 		case res.err != nil:
 			stats.ParseErrors++

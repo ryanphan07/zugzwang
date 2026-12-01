@@ -43,10 +43,12 @@ make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file 
 make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)
 make spark-check     # build the Spark image (Glue 6.0's Spark and Python, D31); ruff and pytest in it
 make spark-local IN=<parquet dir> OUT=<dir>   # sessions job in Docker: OUT/player_games and OUT/summary.json (counts only)
+make my-history [SITE=chesscom|lichess]   # Ryan's two accounts only, into data/personal/<site>/parquet (D33, D34); needs ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT, ZZ_CHESSCOM_USER, ZZ_LICHESS_USER
+make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs Hugging Face; footer and range reads only, 200 MB cap; exits 1 on a mismatch (D35)
 go test ./internal/... -update          # rewrite testdata/golden/ and testdata/parquet/fixtures/; every internal test package imports internal/testflag
 ```
 `make sample` and `make parse` read `.env` through `internal/config`; variables already set win.
-Targets added later (each arrives with the session that builds it; update this list then): `make my-history` (Ryan's two accounts only), `make reconcile`.
+`make parse` also writes OUT/_parse_stats.json (counts and games per UTCDate), which `make reconcile` reads.
 
 ## Burst plan
 One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's job-search plan: Z1 Burst 2, Z2 Burst 3, Z3 Burst 4, Z4 Burst 5.

@@ -15,6 +15,8 @@ type Config struct {
 	ContactEmail string // ZZ_CONTACT_EMAIL, sent in the User-Agent
 	DataDir      string // ZZ_DATA_DIR
 	PlayerSalt   string // ZZ_PLAYER_SALT, secret key material for player keys
+	ChessComUser string // ZZ_CHESSCOM_USER, the only Chess.com account read (D10)
+	LichessUser  string // ZZ_LICHESS_USER, the only Lichess account read (D10)
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -27,6 +29,8 @@ func Load(envFile string) (Config, error) {
 		ContactEmail: os.Getenv("ZZ_CONTACT_EMAIL"),
 		DataDir:      os.Getenv("ZZ_DATA_DIR"),
 		PlayerSalt:   os.Getenv("ZZ_PLAYER_SALT"),
+		ChessComUser: os.Getenv("ZZ_CHESSCOM_USER"),
+		LichessUser:  os.Getenv("ZZ_LICHESS_USER"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"

@@ -38,6 +38,7 @@ var fixtureStats = Stats{
 	Dropped: map[features.DropReason]int{
 		features.DropVariant: 1, features.DropBot: 1, features.DropNoResult: 1, features.DropNoClock: 3,
 	},
+	GamesByDate: map[string]int{"2017.03.01": 1, "2026.10.01": 17},
 }
 
 type collector struct{ rows []features.Row }
@@ -75,6 +76,9 @@ func readOutput(t *testing.T, dir string) (map[string][]byte, []features.Row) {
 	files := map[string][]byte{}
 	var rows []features.Row
 	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), "part-") {
+			continue // the stats sidecar and hidden temporaries
+		}
 		path := filepath.Join(dir, e.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -131,6 +135,17 @@ func TestFileMatchesGoldenAndIsRepeatable(t *testing.T) {
 		}
 		if !reflect.DeepEqual(stats, fixtureStats) {
 			t.Fatalf("run %d: stats = %+v, want %+v", i, stats, fixtureStats)
+		}
+		var sidecar struct {
+			GamesRead   int            `json:"games_read"`
+			GamesByDate map[string]int `json:"games_read_by_utc_date"`
+		}
+		data, err := os.ReadFile(filepath.Join(out, StatsFile))
+		if err != nil || json.Unmarshal(data, &sidecar) != nil {
+			t.Fatalf("run %d: read %s: %v", i, StatsFile, err)
+		}
+		if sidecar.GamesRead != fixtureStats.GamesRead || !reflect.DeepEqual(sidecar.GamesByDate, fixtureStats.GamesByDate) {
+			t.Errorf("run %d: %s = %+v", i, StatsFile, sidecar)
 		}
 		files, rows := readOutput(t, out)
 		if !reflect.DeepEqual(rows, want) {

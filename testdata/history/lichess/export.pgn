@@ -1,0 +1,63 @@
+[Event "Rated blitz game"]
+[Site "https://lichess.org/zzfxLi01"]
+[Date "2026.10.02"]
+[White "zzfx_me"]
+[Black "zzfx_oak"]
+[Result "1-0"]
+[UTCDate "2026.10.02"]
+[UTCTime "19:00:00"]
+[WhiteElo "1500"]
+[BlackElo "1490"]
+[WhiteRatingDiff "+6"]
+[BlackRatingDiff "-6"]
+[Variant "Standard"]
+[TimeControl "180+2"]
+[ECO "C50"]
+[Opening "Italian Game"]
+[Termination "Normal"]
+
+1. e4 {[%clk 0:03:00]} 1... e5 {[%clk 0:03:00]} 2. Nf3 {[%clk 0:02:58]} 2... Nc6 {[%clk 0:02:55]} 3. Bc4 {[%clk 0:02:50]} 3... Bc5 {[%clk 0:02:41]} 1-0
+
+
+[Event "Rated bullet game"]
+[Site "https://lichess.org/zzfxLi02"]
+[Date "2026.10.02"]
+[White "zzfx_elm"]
+[Black "zzfx_me"]
+[Result "1-0"]
+[UTCDate "2026.10.02"]
+[UTCTime "19:10:00"]
+[WhiteElo "1500"]
+[BlackElo "1490"]
+[WhiteRatingDiff "+6"]
+[BlackRatingDiff "-6"]
+[Variant "Standard"]
+[TimeControl "60+0"]
+[ECO "C50"]
+[Opening "Italian Game"]
+[Termination "Time forfeit"]
+
+1. e4 {[%clk 0:01:00]} 1... e5 {[%clk 0:01:00]} 2. Nf3 {[%clk 0:00:50]} 2... Nc6 {[%clk 0:00:30]} 3. Bc4 {[%clk 0:00:41]} 3... Bc5 {[%clk 0:00:05]} 1-0
+
+
+[Event "Rated correspondence game"]
+[Site "https://lichess.org/zzfxLi03"]
+[Date "2026.10.03"]
+[White "zzfx_me"]
+[Black "zzfx_ash"]
+[Result "0-1"]
+[UTCDate "2026.10.03"]
+[UTCTime "08:00:00"]
+[WhiteElo "1500"]
+[BlackElo "1490"]
+[WhiteRatingDiff "+6"]
+[BlackRatingDiff "-6"]
+[Variant "Standard"]
+[TimeControl "-"]
+[ECO "C50"]
+[Opening "Italian Game"]
+[Termination "Normal"]
+
+1. e4 1... e5 2. Nf3 2... Nc6 0-1
+
+

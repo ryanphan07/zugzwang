@@ -1,4 +1,4 @@
-.PHONY: lint test check build sample parse spark-image spark-check spark-local
+.PHONY: lint test check build sample parse my-history reconcile spark-image spark-check spark-local
 
 DAYS ?= 3
 
@@ -23,6 +23,15 @@ sample:
 parse:
 	@test -n "$(IN)" && test -n "$(OUT)" || { echo "usage: make parse IN=<pgn or pgn.zst> OUT=<dir>"; exit 2; }
 	go run ./cmd/zugzwang parse -in "$(IN)" -out "$(OUT)"
+
+# Ryan's own accounts only (ZZ_CHESSCOM_USER, ZZ_LICHESS_USER); both sites when SITE is empty (D33, D34).
+my-history:
+	go run ./cmd/zugzwang history $(if $(SITE),-site "$(SITE)")
+
+# Parser counts per UTCDate against Lichess's Hugging Face copy; refuses the holdout month (D35).
+reconcile:
+	@test -n "$(IN)" && test -n "$(MONTH)" || { echo "usage: make reconcile IN=<parse OUT dir> MONTH=YYYY-MM"; exit 2; }
+	go run ./cmd/zugzwang reconcile -in "$(IN)" -month "$(MONTH)"
 
 # PySpark matching AWS Glue 6.0, in Docker (D31). The image holds only the
 # dependencies; the repository is mounted read-only.
