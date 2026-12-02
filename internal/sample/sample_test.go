@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 
@@ -174,5 +175,140 @@ func TestRunRefusesHoldout(t *testing.T) {
 	opts.AllowHoldout = true
 	if _, err := Run(context.Background(), sources.New("dev@zugzwang.test"), opts); err == nil || !strings.Contains(err.Error(), "status 404") || hits != 1 {
 		t.Fatalf("with -allow-holdout: error = %v after %d requests, want the request made", err, hits)
+	}
+}
+
+func TestMonthFromURL(t *testing.T) {
+	tests := []struct {
+		in, want string
+	}{
+		{"https://database.lichess.org/standard/lichess_db_standard_rated_2026-10.pgn.zst", "2026-10"},
+		{"http://127.0.0.1:5/lichess_db_standard_rated_2025-09.pgn.zst", "2025-09"},
+		{"https://database.lichess.org/standard/lichess_db_standard_rated_2026-10.pgn", ""},
+		{"https://database.lichess.org/standard/lichess_db_antichess_rated_2026-10.pgn.zst", ""},
+		{"https://database.lichess.org/standard/lichess_db_standard_rated_2026-13.pgn.zst", ""},
+		{"https://database.lichess.org/standard/lichess_db_standard_rated_2026-10.pgn.zst?x=2026-11", ""},
+		{"ftp://database.lichess.org/standard/lichess_db_standard_rated_2026-10.pgn.zst", ""},
+		{"data/raw/2026-10-d1.pgn.zst", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := MonthFromURL(tt.in)
+			if (err != nil) != (tt.want == "") || got != tt.want {
+				t.Fatalf("MonthFromURL = %q, %v; want %q", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestOpenURL(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	day1, day2, day3 := dayGames(rng, 1, 500), dayGames(rng, 2, 300), dayGames(rng, 3, 20_000)
+	file := frames(t, day1, day2, day3)
+	tests := []struct {
+		name      string
+		days      int
+		want      string
+		earlyStop bool
+	}{
+		{"whole month", 0, day1 + day2 + day3, false},
+		{"one day", 1, day1, true},
+		{"two days", 2, day1 + day2, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := serve(t, file)
+			s, err := OpenURL(context.Background(), sources.New("dev@zugzwang.test"), srv.URL+"/lichess_db_standard_rated_2026-10.pgn.zst", tt.days)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			got, err := io.ReadAll(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("read %d bytes, want %d", len(got), len(tt.want))
+			}
+			if s.Month != "2026-10" {
+				t.Errorf("month = %q", s.Month)
+			}
+			if early := s.BytesStreamed() < int64(len(file))/4; early != tt.earlyStop || s.BytesStreamed() <= 0 {
+				t.Errorf("streamed %d of %d bytes; early stop %t, want %t", s.BytesStreamed(), len(file), early, tt.earlyStop)
+			}
+		})
+	}
+}
+
+func TestOpenURLFailures(t *testing.T) {
+	rng := rand.New(rand.NewPCG(9, 10))
+	whole := frames(t, dayGames(rng, 1, 100))
+	tests := []struct {
+		name string
+		path string
+		file []byte
+		days int
+		want string // error from OpenURL or, if it opens, from reading
+	}{
+		{"holdout month, no override", "/lichess_db_standard_rated_2026-11.pgn.zst", whole, 0, "holdout month"},
+		{"holdout month with days", "/lichess_db_standard_rated_2026-11.pgn.zst", whole, 1, "holdout month"},
+		{"not a monthly file", "/notes.pgn.zst", whole, 0, "Lichess monthly file"},
+		{"negative days", "/lichess_db_standard_rated_2026-10.pgn.zst", whole, -1, "between 1 and 30"},
+		{"days covering the month", "/lichess_db_standard_rated_2026-10.pgn.zst", whole, 31, "between 1 and 30"},
+		{"no such month", "/lichess_db_standard_rated_2026-09.pgn.zst", whole, 0, "status 404"},
+		{"truncated whole month", "/lichess_db_standard_rated_2026-10.pgn.zst", whole[:len(whole)/2], 0, "unexpected EOF"},
+		{"day cutoff never reached", "/lichess_db_standard_rated_2026-10.pgn.zst", whole, 1, "before the day cutoff"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hits := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits++
+				if r.URL.Path != "/lichess_db_standard_rated_2026-10.pgn.zst" {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Length", strconv.Itoa(len(whole)))
+				w.Write(tt.file)
+			}))
+			t.Cleanup(srv.Close)
+			s, err := OpenURL(context.Background(), sources.New("dev@zugzwang.test"), srv.URL+tt.path, tt.days)
+			if err == nil {
+				_, err = io.ReadAll(s)
+				s.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want %q", err, tt.want)
+			}
+			if strings.Contains(tt.want, "holdout") && hits != 0 {
+				t.Errorf("holdout refusal made %d requests, want 0", hits)
+			}
+		})
+	}
+}
+
+func TestOpenURLWaitsAfter429(t *testing.T) {
+	file := frames(t, dayGames(rand.New(rand.NewPCG(11, 12)), 1, 10))
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Write(file)
+	}))
+	t.Cleanup(srv.Close)
+	var waits []time.Duration
+	client := sources.New("dev@zugzwang.test").WithSleep(func(_ context.Context, d time.Duration) error {
+		waits = append(waits, d)
+		return nil
+	})
+	s, err := OpenURL(context.Background(), client, srv.URL+"/lichess_db_standard_rated_2026-10.pgn.zst", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if len(waits) != 1 || waits[0] != time.Minute || calls != 2 {
+		t.Errorf("waits %v over %d calls, want one 60s wait and a retry", waits, calls)
 	}
 }

@@ -192,6 +192,14 @@ data "aws_iam_policy_document" "workload_boundary" {
     resources = ["*"]
   }
 
+  # D48: the ECS execution role reads the parse task's two secrets. Only
+  # parameters under /zz/ in this account and region; never put or delete.
+  statement {
+    sid       = "ReadWorkloadParameters"
+    actions   = ["ssm:GetParameters"]
+    resources = ["arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter/zz/*"]
+  }
+
   statement {
     sid       = "NeverTouchState"
     effect    = "Deny"

@@ -1,0 +1,8 @@
+# The parser image needs only Go sources. Never send secrets, data or state.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+**/*_test.go
+internal/testflag/

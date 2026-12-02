@@ -5,15 +5,29 @@ name: Terraform
 # infra/main/: plan and apply through zz-apply, inside the aws-apply
 # environment, which waits for Ryan's approval. No long-lived AWS keys:
 # both roles are assumed with GitHub's OIDC token.
+# Parser sources are watched too (D45): the parse task definition names the
+# image by the commit that last changed them, and apply pushes that image.
 on:
   pull_request:
     paths:
       - "infra/**"
       - ".github/workflows/terraform.yml"
+      - "cmd/**"
+      - "internal/**"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+      - ".dockerignore"
   push:
     branches: [main]
     paths:
       - "infra/main/**"
+      - "cmd/**"
+      - "internal/**"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+      - ".dockerignore"
 
 permissions:
   contents: read
@@ -23,6 +37,9 @@ env:
   TF_IN_AUTOMATION: "true"
   TF_INPUT: "false"
   AWS_REGION: us-east-2
+  # Paths whose last commit names the parser image (D45). Keep in step with
+  # the trigger paths above.
+  PARSER_PATHS: cmd internal go.mod go.sum Dockerfile .dockerignore
 
 jobs:
   check:
@@ -59,6 +76,10 @@ jobs:
       TF_VAR_alarm_email: ${{ secrets.ZZ_ALARM_EMAIL }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Parser image tag
+        run: echo "TF_VAR_parser_image_tag=$(git log -1 --format=%H -- $PARSER_PATHS)" >> "$GITHUB_ENV"
       - name: Require bootstrap outputs
         env:
           PLAN_ROLE: ${{ vars.ZZ_PLAN_ROLE_ARN }}
@@ -93,6 +114,14 @@ jobs:
             terraform show -no-color tfplan | sed "s/${ACCOUNT_ID}/<account>/g"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # Best effort (Z2-S2 task 7): IAM checks policy text only at apply time,
+      # so lint every policy document the plan rendered. Documents that depend
+      # on values known only after apply are counted, not checked. If zz-plan
+      # may not call ValidatePolicy, warn and pass; an ERROR finding fails.
+      - name: IAM policy lint (Access Analyzer)
+        env:
+          ACCOUNT_ID: ${{ steps.aws.outputs.aws-account-id }}
+        run: bash ../../.github/scripts/iam-lint.sh tfplan
 
   apply:
     if: github.event_name == 'push'
@@ -111,6 +140,19 @@ jobs:
       TF_VAR_alarm_email: ${{ secrets.ZZ_ALARM_EMAIL }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Require bootstrap outputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          STATE_BUCKET: ${{ vars.ZZ_TF_STATE_BUCKET }}
+        run: |
+          if [ -z "$APPLY_ROLE" ] || [ -z "$STATE_BUCKET" ]; then
+            echo "::error::Set ZZ_APPLY_ROLE_ARN and ZZ_TF_STATE_BUCKET (infra/bootstrap/README.md)."
+            exit 1
+          fi
+      - name: Parser image tag
+        run: echo "TF_VAR_parser_image_tag=$(git log -1 --format=%H -- $PARSER_PATHS)" >> "$GITHUB_ENV"
       - id: aws
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -136,3 +178,18 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - run: terraform apply -no-color tfplan
+      # After apply, so the first run creates the repository before pushing.
+      # Tags are immutable (D38): an image already pushed for this commit is
+      # kept, never rebuilt.
+      - name: Build and push the parser image
+        working-directory: .
+        run: |
+          repo_uri=$(aws ecr describe-repositories --repository-names zz-parser --query 'repositories[0].repositoryUri' --output text)
+          if aws ecr describe-images --repository-name zz-parser --image-ids imageTag="$TF_VAR_parser_image_tag" >/dev/null 2>&1; then
+            echo "zz-parser:$TF_VAR_parser_image_tag already pushed"
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${repo_uri%%/*}"
+          docker build --build-arg VERSION="$TF_VAR_parser_image_tag" -t "$repo_uri:$TF_VAR_parser_image_tag" .
+          docker push "$repo_uri:$TF_VAR_parser_image_tag"
+          docker logout "${repo_uri%%/*}"

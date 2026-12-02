@@ -4,6 +4,7 @@
 package parse
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/features"
 	"github.com/ryanphan07/zugzwang/internal/parquetout"
 	"github.com/ryanphan07/zugzwang/internal/pgn"
+	"github.com/ryanphan07/zugzwang/internal/s3sink"
 )
 
 // DefaultMaxErrorShare is the CLI's default for Options.MaxErrorShare (D27).
@@ -43,11 +45,17 @@ type Options struct {
 	// Chess.com reader sets the game ID and maps headers to Lichess's vocabulary).
 	// An error counts as a parse error. Lichess input leaves it nil.
 	Normalize func(*pgn.Game) error
+	// TempDir holds ToStore's one part in progress; "" means os.TempDir().
+	TempDir string
 }
 
 // StatsFile is the counts sidecar File writes next to the part files. The
 // leading underscore makes Spark skip it when it reads the directory.
 const StatsFile = "_parse_stats.json"
+
+// SuccessFile is the empty marker ToStore writes last: a prefix without it is
+// incomplete (D45).
+const SuccessFile = "_SUCCESS"
 
 // Stats counts games. Every game read is written, dropped or a parse error.
 type Stats struct {
@@ -97,6 +105,12 @@ func File(ctx context.Context, inPath, outDir string, opts Options) (Stats, erro
 		r = dec
 	}
 
+	return ReaderToDir(ctx, r, outDir, opts)
+}
+
+// ReaderToDir is File for a stream that is already open: ToDir, then the
+// counts in outDir/StatsFile.
+func ReaderToDir(ctx context.Context, r io.Reader, outDir string, opts Options) (Stats, error) {
 	stats, err := ToDir(ctx, r, outDir, opts)
 	if err != nil {
 		return stats, err
@@ -123,22 +137,99 @@ func ToDir(ctx context.Context, r io.Reader, outDir string, opts Options) (Stats
 	return stats, out.Commit()
 }
 
+// ToStore parses a PGN stream into Parquet parts uploaded to store, for runs
+// on AWS (D45). It clears the store's prefix first, uploads each part as soon
+// as it fills and deletes it locally, then writes StatsFile and, last,
+// SuccessFile. A failed run leaves the prefix without SuccessFile. If r has a
+// BytesStreamed method, its count goes into StatsFile with the wall time.
+func ToStore(ctx context.Context, r io.Reader, store s3sink.Store, opts Options) (Stats, error) {
+	start := time.Now()
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	cleared, err := store.Clear(ctx)
+	if err != nil {
+		return Stats{}, err
+	}
+	log.Info("cleared output prefix", "objects_deleted", cleared)
+
+	tmp, err := os.MkdirTemp(opts.TempDir, "zz-parts-")
+	if err != nil {
+		return Stats{}, fmt.Errorf("create part directory: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	out, err := parquetout.NewStreaming(tmp, opts.RowsPerFile, func(name, temp string) error {
+		if err := s3sink.PutFile(ctx, store, name, temp); err != nil {
+			return err
+		}
+		log.Info("part uploaded", "part", name, "elapsed_s", int(time.Since(start).Seconds()))
+		return nil
+	})
+	if err != nil {
+		return Stats{}, err
+	}
+	defer out.Abort()
+
+	stats, err := Run(ctx, r, out, opts)
+	if err != nil {
+		return stats, err
+	}
+	if err := checkErrors(stats, opts.MaxErrorShare); err != nil {
+		return stats, err
+	}
+	if err := out.Commit(); err != nil {
+		return stats, err
+	}
+	var extra runExtra
+	if c, ok := r.(interface{ BytesStreamed() int64 }); ok {
+		extra.BytesStreamed = c.BytesStreamed()
+	}
+	extra.WallSeconds = time.Since(start).Seconds()
+	data, err := statsJSON(stats, extra)
+	if err != nil {
+		return stats, err
+	}
+	if err := store.Put(ctx, StatsFile, bytes.NewReader(data)); err != nil {
+		return stats, err
+	}
+	return stats, store.Put(ctx, SuccessFile, bytes.NewReader(nil))
+}
+
+// runExtra is what only a streamed run knows; zero values are left out, so a
+// local parse's StatsFile is unchanged.
+type runExtra struct {
+	BytesStreamed int64
+	WallSeconds   float64
+}
+
+// statsJSON holds counts, dates and durations only.
+func statsJSON(st Stats, extra runExtra) ([]byte, error) {
+	data, err := json.MarshalIndent(struct {
+		GamesRead     int                         `json:"games_read"`
+		RowsWritten   int                         `json:"rows_written"`
+		ParseErrors   int                         `json:"parse_errors"`
+		Dropped       map[features.DropReason]int `json:"dropped"`
+		GamesByDate   map[string]int              `json:"games_read_by_utc_date"`
+		BytesStreamed int64                       `json:"bytes_streamed,omitempty"`
+		WallSeconds   float64                     `json:"wall_time_s,omitempty"`
+	}{st.GamesRead, st.RowsWritten, st.ParseErrors, st.Dropped, st.GamesByDate, extra.BytesStreamed, extra.WallSeconds}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
 // writeStats replaces outDir/StatsFile. It holds counts and dates only.
 // shortcut: written after the part files are swapped in, so a crash between
 // the two leaves the previous run's counts until a rerun.
 func writeStats(outDir string, st Stats) error {
-	data, err := json.MarshalIndent(struct {
-		GamesRead   int                         `json:"games_read"`
-		RowsWritten int                         `json:"rows_written"`
-		ParseErrors int                         `json:"parse_errors"`
-		Dropped     map[features.DropReason]int `json:"dropped"`
-		GamesByDate map[string]int              `json:"games_read_by_utc_date"`
-	}{st.GamesRead, st.RowsWritten, st.ParseErrors, st.Dropped, st.GamesByDate}, "", "  ")
+	data, err := statsJSON(st, runExtra{})
 	if err != nil {
 		return err
 	}
 	temp := filepath.Join(outDir, "."+StatsFile+".tmp")
-	if err := os.WriteFile(temp, append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(temp, data, 0o644); err != nil {
 		return fmt.Errorf("write parse stats: %w", err)
 	}
 	return os.Rename(temp, filepath.Join(outDir, StatsFile))

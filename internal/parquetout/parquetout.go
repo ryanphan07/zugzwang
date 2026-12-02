@@ -32,6 +32,10 @@ type Writer struct {
 	batch   []features.Row
 	inFile  int      // rows already in, or batched for, the open file
 	temps   []string // finished and open temporary files, in order
+	parts   int      // part files started so far
+	// publish, if set, takes each finished part as soon as it is closed
+	// (NewStreaming); it owns the temporary file from then on.
+	publish func(name, tempPath string) error
 }
 
 // New creates dir if needed. rowsPerFile <= 0 means DefaultRowsPerFile.
@@ -43,6 +47,20 @@ func New(dir string, rowsPerFile int) (*Writer, error) {
 		return nil, fmt.Errorf("create output directory: %w", err)
 	}
 	return &Writer{dir: dir, perFile: rowsPerFile}, nil
+}
+
+// NewStreaming is New for output that leaves the machine part by part (D45):
+// each finished part goes to publish with its final name, and the directory
+// holds at most one part at a time. Commit publishes the last part; there is
+// no swap, so the caller must clear the destination before the run and mark
+// it complete after Commit.
+func NewStreaming(dir string, rowsPerFile int, publish func(name, tempPath string) error) (*Writer, error) {
+	w, err := New(dir, rowsPerFile)
+	if err != nil {
+		return nil, err
+	}
+	w.publish = publish
+	return w, nil
 }
 
 // Write adds rows, starting new part files as they fill.
@@ -73,7 +91,7 @@ func (w *Writer) Write(rows []features.Row) error {
 // and gives this run's files their final names. With no rows it writes one empty
 // file, so the output is still a readable dataset.
 func (w *Writer) Commit() error {
-	if w.file == nil && len(w.temps) == 0 {
+	if w.file == nil && w.parts == 0 {
 		if err := w.openFile(); err != nil {
 			return err
 		}
@@ -82,6 +100,9 @@ func (w *Writer) Commit() error {
 		if err := w.closeFile(); err != nil {
 			return err
 		}
+	}
+	if w.publish != nil {
+		return nil
 	}
 	// shortcut: a crash during this swap leaves partial output (rerun fixes it);
 	// swap whole directories if another job ever reads while a parse runs.
@@ -119,13 +140,14 @@ func partName(i int) string { return fmt.Sprintf("part-%05d.parquet", i) }
 
 func (w *Writer) openFile() error {
 	// The leading dot hides unfinished files from Spark.
-	temp := filepath.Join(w.dir, "."+partName(len(w.temps))+".tmp")
+	temp := filepath.Join(w.dir, "."+partName(w.parts)+".tmp")
 	f, err := os.Create(temp)
 	if err != nil {
 		return fmt.Errorf("create output file: %w", err)
 	}
 	w.file, w.inFile = f, 0
 	w.temps = append(w.temps, temp)
+	w.parts++
 	w.pw = parquet.NewGenericWriter[features.Row](f,
 		parquet.Compression(&parquet.Zstd),
 		parquet.MaxRowsPerRowGroup(rowsPerGroup))
@@ -146,6 +168,15 @@ func (w *Writer) closeFile() error {
 	w.file = nil
 	if err != nil {
 		return fmt.Errorf("finish output file: %w", err)
+	}
+	if w.publish == nil {
+		return nil
+	}
+	temp := w.temps[len(w.temps)-1]
+	w.temps = w.temps[:len(w.temps)-1]
+	if err := w.publish(partName(w.parts-1), temp); err != nil {
+		os.Remove(temp)
+		return fmt.Errorf("publish part: %w", err)
 	}
 	return nil
 }

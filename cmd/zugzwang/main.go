@@ -6,16 +6,22 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/ryanphan07/zugzwang/internal/config"
 	"github.com/ryanphan07/zugzwang/internal/features"
 	"github.com/ryanphan07/zugzwang/internal/history"
 	"github.com/ryanphan07/zugzwang/internal/parse"
 	"github.com/ryanphan07/zugzwang/internal/reconcile"
+	"github.com/ryanphan07/zugzwang/internal/s3sink"
 	"github.com/ryanphan07/zugzwang/internal/sample"
 	"github.com/ryanphan07/zugzwang/internal/sources"
 	"github.com/ryanphan07/zugzwang/internal/version"
@@ -24,7 +30,7 @@ import (
 const usage = `usage:
   zugzwang version
   zugzwang sample -month YYYY-MM [-days n] [-allow-holdout]
-  zugzwang parse -in FILE.pgn[.zst] -out DIR [-workers n] [-max-error-share f]
+  zugzwang parse -in FILE.pgn[.zst]|URL -out DIR|s3://bucket/prefix [-days n] [-workers n] [-max-error-share f]
   zugzwang history [-site chesscom|lichess]
   zugzwang reconcile -in DIR -month YYYY-MM`
 
@@ -89,14 +95,23 @@ func runSample(ctx context.Context, args []string) error {
 	return nil
 }
 
+// maxStreamTime caps a parse that streams a monthly file (D45): the ECS task
+// stops itself rather than run, and bill, without end.
+const maxStreamTime = 12 * time.Hour
+
 func runParse(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("parse", flag.ContinueOnError)
-	in := fs.String("in", "", "input .pgn or .pgn.zst file")
-	out := fs.String("out", "", "output directory for Parquet files")
+	in := fs.String("in", "", "input .pgn or .pgn.zst file, or a Lichess monthly file URL")
+	out := fs.String("out", "", "output directory for Parquet files, or s3://bucket/prefix")
+	days := fs.Int("days", 0, "URL input only: keep the first n days; 0 means the whole month")
 	workers := fs.Int("workers", 0, "parser goroutines; 0 means GOMAXPROCS")
 	maxShare := fs.Float64("max-error-share", parse.DefaultMaxErrorShare, "fail, leaving -out unchanged, if more than this share of games fail to parse (D27)")
 	if err := fs.Parse(args); err != nil || *in == "" || *out == "" || fs.NArg() > 0 {
 		return errUsage
+	}
+	fromURL := strings.HasPrefix(*in, "https://") || strings.HasPrefix(*in, "http://")
+	if *days != 0 && !fromURL {
+		return errors.New("-days applies only to a URL input")
 	}
 	cfg, err := config.Load(".env")
 	if err != nil {
@@ -105,15 +120,65 @@ func runParse(ctx context.Context, args []string) error {
 	if err := cfg.RequirePlayerSalt(); err != nil {
 		return err
 	}
+	opts := parse.Options{Salt: cfg.PlayerSalt, Workers: *workers, MaxErrorShare: *maxShare}
 
 	start := time.Now()
-	st, err := parse.File(ctx, *in, *out, parse.Options{Salt: cfg.PlayerSalt, Workers: *workers, MaxErrorShare: *maxShare})
+	var st parse.Stats
+	switch {
+	case !fromURL && !strings.HasPrefix(*out, "s3://"):
+		st, err = parse.File(ctx, *in, *out, opts)
+	default:
+		st, err = parseStream(ctx, cfg, *in, *out, *days, fromURL, opts)
+	}
 	if err != nil {
 		return fmt.Errorf("parse: %w (games_read=%d parse_errors=%d)", err, st.GamesRead, st.ParseErrors)
 	}
 	printStats("", st)
 	fmt.Printf("wall_time=%s\n", time.Since(start).Round(time.Millisecond))
 	return nil
+}
+
+// parseStream covers a URL input, an S3 output, or both (D45).
+func parseStream(ctx context.Context, cfg config.Config, in, out string, days int, fromURL bool, opts parse.Options) (parse.Stats, error) {
+	var r io.Reader
+	if fromURL {
+		if err := cfg.RequireContactEmail(); err != nil {
+			return parse.Stats{}, err
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, maxStreamTime)
+		defer cancel()
+		s, err := sample.OpenURL(ctx, sources.New(cfg.ContactEmail), in, days)
+		if err != nil {
+			return parse.Stats{}, err
+		}
+		defer s.Close()
+		slog.Info("streaming monthly file", "month", s.Month, "days", days)
+		r = s
+	} else {
+		f, err := os.Open(in)
+		if err != nil {
+			return parse.Stats{}, err
+		}
+		defer f.Close()
+		r = f
+		if strings.HasSuffix(in, ".zst") {
+			dec, err := zstd.NewReader(f)
+			if err != nil {
+				return parse.Stats{}, fmt.Errorf("open zstd stream: %w", err)
+			}
+			defer dec.Close()
+			r = dec
+		}
+	}
+	if !strings.HasPrefix(out, "s3://") {
+		return parse.ReaderToDir(ctx, r, out, opts)
+	}
+	store, err := s3sink.New(ctx, out, s3sink.Options{})
+	if err != nil {
+		return parse.Stats{}, err
+	}
+	return parse.ToStore(ctx, r, store, opts)
 }
 
 // printStats prints counts only, each line prefixed (for example "lichess_").

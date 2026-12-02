@@ -31,3 +31,19 @@ output "glue_role_name" {
 output "engine_role_name" {
   value = aws_iam_role.engine.name
 }
+
+output "ecs_cluster" {
+  value = aws_ecs_cluster.zz.name
+}
+
+output "parse_task_family" {
+  value = aws_ecs_task_definition.parse.family
+}
+
+output "parse_security_group_id" {
+  value = aws_security_group.parse.id
+}
+
+output "parse_secret_parameters" {
+  value = [for p in aws_ssm_parameter.parse : p.name]
+}

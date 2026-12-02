@@ -153,3 +153,80 @@ func TestSchema(t *testing.T) {
 		t.Log(schema)
 	}
 }
+
+func TestStreamingPublishesEachPartAndKeepsDiskBounded(t *testing.T) {
+	tests := []struct {
+		name    string
+		rows    int
+		perFile int
+		counts  []int
+	}{
+		{"three parts", 2*batchRows + 600, batchRows + 100, []int{batchRows + 100, batchRows + 100, 400}},
+		{"exact multiple", 6, 3, []int{3, 3}},
+		{"no rows still publishes one empty part", 0, 3, []int{0}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, sink := t.TempDir(), t.TempDir()
+			var published []string
+			w, err := NewStreaming(dir, tt.perFile, func(name, temp string) error {
+				if n := len(names(t, dir)); n != 1 {
+					t.Errorf("%d files on disk while publishing %s, want 1", n, name)
+				}
+				published = append(published, name)
+				return os.Rename(temp, filepath.Join(sink, name))
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Abort()
+			in := rows(tt.rows, "abcd1234")
+			if err := w.Write(in); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			total := 0
+			for i, count := range tt.counts {
+				want = append(want, partName(i))
+				got, err := parquet.ReadFile[features.Row](filepath.Join(sink, partName(i)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(got) != count {
+					t.Fatalf("%s has %d rows, want %d", partName(i), len(got), count)
+				}
+				for j, r := range got {
+					if r.Plies != in[total+j].Plies {
+						t.Fatalf("%s row %d is out of order", partName(i), j)
+					}
+				}
+				total += count
+			}
+			if !reflect.DeepEqual(published, want) {
+				t.Errorf("published %v, want %v", published, want)
+			}
+			if left := names(t, dir); len(left) != 0 {
+				t.Errorf("local directory still holds %v", left)
+			}
+		})
+	}
+}
+
+func TestStreamingPublishErrorStopsAndCleansUp(t *testing.T) {
+	dir := t.TempDir()
+	w, err := NewStreaming(dir, 2, func(string, string) error { return os.ErrPermission })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Abort()
+	if err := w.Write(rows(3, "abcd1234")); err == nil || !strings.Contains(err.Error(), "publish part") {
+		t.Fatalf("Write error = %v, want a publish error", err)
+	}
+	w.Abort()
+	if left := names(t, dir); len(left) != 0 {
+		t.Errorf("local directory still holds %v", left)
+	}
+}

@@ -20,3 +20,13 @@ variable "credit_usd" {
   type        = number
   default     = 100
 }
+
+variable "parser_image_tag" {
+  description = "Tag of the zz-parser image the parse task runs: the commit SHA that last changed the parser's sources, computed and pushed by terraform.yml (D45)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.parser_image_tag))
+    error_message = "parser_image_tag must be a full git commit SHA."
+  }
+}
