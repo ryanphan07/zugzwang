@@ -7,13 +7,12 @@ Z1: S1 [x] (PR #1)  S2 [x] (PR #3)  S3 [x] (PR #5)  plan approved [x]  Chess.com
 Z2: S1 Terraform foundation [x] (PRs #6, #7)  S2 month parse on ECS [~] (this PR; runs pending)  S3 Glue + Athena [ ]  S4 engine checks [ ]  S5 holdout [ ]
 
 ## Done this session
-- Count gate: Hugging Face has no month after 2025-09; Lichess publishes a 2026-10 count. D47 (METRICS.md rows); the one-GET scratch program was deleted.
+- Count gate: no Hugging Face month after 2025-09; Lichess publishes a 2026-10 count: D47, METRICS.md (one-GET scratch program deleted).
 - internal/sample: OpenURL/Stream (URL input, zstd as it arrives, -days cutoff, holdout always refused, URL must be a standard monthly file); copyUntil shares the cutter.
 - internal/s3sink (+ fakes3): Store (Put, Clear), PutFile uploads then deletes local (aws-sdk-go-v2, D45); parquetout.NewStreaming publishes each part as it closes. internal/parse: ToStore (clear prefix, stream parts, _parse_stats.json with bytes_streamed and wall_time_s, _SUCCESS last); ReaderToDir. cmd/zugzwang parse: URL -in, s3:// -out, -days, 12 h cap.
 - Dockerfile, .dockerignore (Go sources only). infra/main ecs.tf (cluster zz, task def zz-parse, roles zz-parse/zz-parse-exec, SG, log group 14 d, PassRole precondition), ssm.tf (write-only placeholders), variable parser_image_tag, outputs.
 - infra/bootstrap/roles.tf: boundary allows ssm:GetParameters on parameter/zz/* (D48, Ryan chose this when asked).
-- terraform.yml: parser paths trigger; image tag from the last parser commit; apply job requires bootstrap outputs, pushes the image after apply; plan job runs .github/scripts/iam-lint.sh. run-month.yml + .github/scripts/run-month.sh (D46).
-- Docs: D45-D48, budget.md (ECS task priced), plan.md Z2 list, README, CLAUDE.md burst plan, resume log.
+- terraform.yml: parser paths trigger; image tag from the last parser commit; apply job requires bootstrap outputs, pushes the image after apply; plan job runs .github/scripts/iam-lint.sh. run-month.yml + .github/scripts/run-month.sh (D46). Docs: D45-D48, budget.md (ECS task priced), plan.md Z2 list, README, CLAUDE.md burst plan, resume log.
 
 ## Deviations from brief
 - Boundary widened (D48), though the brief listed it as out of scope: without ssm:GetParameters the execution role could not read the secrets. Asked Ryan; he chose to widen it.
@@ -24,9 +23,10 @@ Z2: S1 Terraform foundation [x] (PRs #6, #7)  S2 month parse on ECS [~] (this PR
 ## Checks
 - `make check`: lint pass; `go test -race -count=1 -v ./...`: 60 top-level tests, 242 including subtests, 0 fail; spark-check ruff pass, pytest 36 passed.
 - Terraform 1.17.2: fmt -check pass, validate pass on bootstrap and main; `docker build` passes and the image refuses 2026-11 before any request. Count gate: Lichess publishes 95395628 games for 2026-10; Hugging Face months 2025-10..2026-10: 0 (METRICS.md).
+- CI on PR #8 (b156455): go, spark, check x2, plan pass; plan 10 to add, 0 change; Access Analyzer lint ran (no AccessDenied, no ERROR; findings table in the job summary). First push failed the plan job: empty image tag (step ran in infra/main), fixed.
 
 ## Not verified
-- Anything on AWS: bootstrap re-apply (D48), main apply, image push, SSM values, the 1-day and full-month runs, IAM lint permissions for zz-plan.
+- Anything on AWS: bootstrap re-apply (D48), main apply, image push, SSM values, the 1-day and full-month runs. Ryan: read the IAM lint table in the plan job summary for warnings.
 - Fargate us-east-2 prices (third-party tables matching AWS's N. Virginia rates; AWS's Ohio table not read). Whether Lichess's Games column counts every game in the file (D47).
 
 ## Open issues and questions
