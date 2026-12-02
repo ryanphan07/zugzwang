@@ -1,5 +1,5 @@
 # Status
-Last session: 2026-12-01, Z2-S1c (z2-s01-foundation)
+Last session: 2026-12-01, Z2-S1d (z2-s01d-fix-glue-policy)
 
 ## Phase & state
 Z1 done; Z2 started. Terraform for the AWS foundation is written and validated; nothing is applied until Ryan runs bootstrap and approves aws-apply.
@@ -16,6 +16,7 @@ Z2: S1 Terraform foundation [~] (this PR)  S2 discovery month on Glue [ ]  S3 en
 
 - Z2-S1b (D43): region moved to us-east-2 (an org SCP denies s3:CreateBucket in the other two US regions tried); literals in versions.tf backend, workflow, README, s3.tf comment, budget.md; variables default us-east-2. Z2-S2's planned D43-D45 are now D44-D46.
 - Z2-S1c (D44): OIDC trust conditions use the immutable subject prefix (variable github_subject_prefix); `github_repo` removed; README section added. Z2-S2's planned D44-D46 are now D45-D47.
+- Z2-S1d: first apply failed (run 46798063454): PutRolePolicy 400 MalformedPolicyDocument on zz-glue. Cause: infra/main/iam.tf built ARNs as `arn:<partition>:<region>:<account>:...` with no service segment (Glue catalog/database/table and CloudWatch log-group resources, also in the zz-engine policy). Fixed with `logs_arn` and `glue_cat_arn` locals that include the service. Same resources and actions, no scope change, so no decision. Reviewed every other policy document in infra/main by hand: S3 ARNs come from bucket attributes, trust documents are fine; no other ARN literals. aws accessanalyzer not run (no credentials).
 
 ## Deviations from brief
 - Budgets cannot alarm on credits and the provider has no custom period, so the brief's fallback is used: a monthly USD budget on gross usage (credits excluded), 25/50/75% actual plus 100% forecast (D38).
