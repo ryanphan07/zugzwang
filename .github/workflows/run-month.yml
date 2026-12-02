@@ -1,0 +1,74 @@
+name: Run month parse
+
+# D46. Starts one ECS Fargate task that streams a Lichess monthly file through
+# the parser into s3://zz-data-*/parquet/month=<MONTH>/ (D45), waits for it
+# to stop and fails unless it exited 0. Builds nothing: the image and task
+# definition come from terraform.yml's apply. The job runs in the aws-apply
+# environment, so every run waits for Ryan's approval, and assumes zz-apply.
+on:
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "Month to parse, YYYY-MM. The holdout month 2026-11 is refused (D23)."
+        required: true
+        type: string
+      days:
+        description: "Keep only the first n days; blank parses the whole month."
+        required: false
+        type: string
+        default: ""
+      task_id:
+        description: "Advanced: wait for this already-running task ID instead of starting one."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-month
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: aws-apply
+    # GitHub's limit for hosted runners. The task's own cap is 12 hours (D45):
+    # if this job times out the task keeps running; rerun with task_id to wait.
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        env:
+          MONTH: ${{ inputs.month }}
+          DAYS: ${{ inputs.days }}
+          TASK_ID: ${{ inputs.task_id }}
+        run: bash .github/scripts/run-month.sh check
+      - name: Require bootstrap outputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: |
+          if [ -z "$APPLY_ROLE" ]; then
+            echo "::error::Set ZZ_APPLY_ROLE_ARN (infra/bootstrap/README.md)."
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          role-session-name: zz-run-month-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Start the task and wait for it
+        env:
+          MONTH: ${{ inputs.month }}
+          DAYS: ${{ inputs.days }}
+          TASK_ID: ${{ inputs.task_id }}
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-month.sh run

@@ -7,3 +7,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go (net/http range requests, httptest replay of synthetic fixtures, parquet-go footer and row-group statistics), one sequential HTTP client with a 60 s wait after a 429, a normalize hook in the existing parse pipeline, PySpark 4.1.1 in Docker, make.
 **Measured:** METRICS.md rows dated 2026-12-01: Sample 2026-10 days 1-3, Sample 2025-09 days 1-3, Parse 2026-10 days 1-3, Parse 2025-09 days 1-3, Reconcile 2025-09, Spark sessions 2026-10 days 1-3, History Chess.com, History Lichess, Spark sessions for both histories, Population sample cleanup.
 **Unverified:** 2026-10 reconciliation (Hugging Face has no 2026 files yet); the Spark job on AWS Glue.
+
+## 2026-12-02 — z2-s02-parse-on-aws
+**Built:** The Go parser can stream a Lichess monthly file from its URL and write Parquet parts straight to an S3 prefix (cleared first, _SUCCESS last); Terraform for an ECS Fargate task, its IAM roles and SSM secret placeholders; CI that pushes the parser image and a dispatch workflow that runs and waits on one month's task.
+**How:** Go (aws-sdk-go-v2 S3 upload manager behind a two-method interface, httptest fake S3 and recorded-fixture HTTP replay, streaming zstd), Docker multi-stage distroless image, Terraform (ECS, IAM with a permissions boundary, SSM write-only values, CloudWatch Logs), GitHub Actions with OIDC and an approval environment, IAM Access Analyzer policy lint.
+**Measured:** METRICS.md rows dated 2026-12-02: Count gate 2026-10 (Lichess published games), Count gate Hugging Face months 2025-10 to 2026-10.
+**Unverified:** everything on AWS: the apply, the 1-day and full-month task runs, the Access Analyzer step's permissions, Fargate prices for us-east-2 from AWS's own table.

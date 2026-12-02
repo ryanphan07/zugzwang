@@ -31,11 +31,12 @@ Your manual minutes are per phase; sessions are Claude Code sessions, one PR eac
 3. Personal history and dry run: readers for Ryan's Chess.com archives and Lichess games; per-day counts reconciled against Lichess's Hugging Face copy; dry run on a few days of Lichess games and on Ryan's history (private, exploratory).
 Gate: parser counts match exactly; plan committed before any full-month run. Ryan: approve the plan (15 min), submit Chess.com's OAuth application (10 min).
 
-### Z2 — AWS, the full-scale finding and engine checks (about 4 sessions; 20 min)
+### Z2 — AWS, the full-scale finding and engine checks (about 5 sessions; 30 min)
 1. Terraform foundation: remote state, VPC without NAT, S3, ECR, IAM, GitHub OIDC, budget alarms; plan on PR, apply on merge after approval.
-2. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables.
-3. Engine checks on Lambda: measure one check's cost, size the sample, run it and Ryan's losses, join labels in Glue.
-4. Holdout confirmation and a draft findings page.
+2. Month parse on AWS (D45): the Go parser on ECS Fargate streams the discovery month from Lichess into Parquet on S3; count gate against Lichess's published total (D47).
+3. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables.
+4. Engine checks on Lambda: measure one check's cost, size the sample, run it and Ryan's losses, join labels in Glue.
+5. Holdout confirmation and a draft findings page.
 Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).
 
 ### Z3 — The live lane (about 4 sessions; 1 h)

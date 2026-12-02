@@ -53,7 +53,7 @@ go test ./internal/... -update          # rewrite testdata/golden/ and testdata/
 ## Burst plan
 One session per brief; the brief decides scope. Phases map to Tab 1 of Ryan's job-search plan: Z1 Burst 2, Z2 Burst 3, Z3 Burst 4, Z4 Burst 5.
 - Z1: S1 Lichess sample and parser; S2 analysis plan and local PySpark; S3 Chess.com and Lichess history readers, Hugging Face count reconciliation, dry run on a few days of games and on Ryan's history.
-- Z2: foundation Terraform; discovery month on Glue; engine checks on Lambda; holdout confirmation.
+- Z2: foundation Terraform; month parse on ECS Fargate to S3 (D45); discovery month on Glue and Athena; engine checks on Lambda; holdout confirmation.
 - Z3: sign-in and profiles; stream and session tracker; Chess.com delay test; deploy.
 - Z4: replay and load tests; launch; wrap-up and teardown.
 

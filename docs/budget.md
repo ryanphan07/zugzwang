@@ -17,12 +17,25 @@ Prices are AWS on-demand list prices read 2026-12-01 from AWS pricing pages for 
 | AWS Budgets budget zz-credits-monthly with 4 email notifications, no actions | main | notifications free | $0 |
 | Data transfer in, and S3 to anything in us-east-2 through the gateway endpoint | main | free | $0 |
 
-Nothing created here has an hourly price: no public IPv4 address ($0.005 an hour each), no NAT gateway, no KMS key ($1 a month), no interface endpoint.
+Nothing created by Z2-S1 has an hourly price: no public IPv4 address ($0.005 an hour each), no NAT gateway, no KMS key ($1 a month), no interface endpoint.
+
+## Created by Z2-S2 (infra/main ecs.tf, ssm.tf; D45, D46)
+Fargate prices read 2026-12-02 from third-party tables (DEV Community, CloudZero) for US East (Ohio), Linux/x86, and cross-checked against AWS's own per-second N. Virginia rates, which convert to the same hourly figures; AWS's Ohio table itself was not read. Recheck before the full-month run.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| ECS cluster zz, task definition zz-parse, security group zz-parse, roles zz-parse and zz-parse-exec | main | free | $0 |
+| SSM parameters /zz/ZZ_PLAYER_SALT, /zz/ZZ_CONTACT_EMAIL (Standard tier, AWS managed key aws/ssm) | main | free | $0 |
+| Fargate task, 4 vCPU and 8 GB, Linux/x86, only while a run-month task runs | main | $0.04048 per vCPU-hour, $0.004445 per GB-hour: $0.1975 an hour | $0.20 an hour; hard cap 12 h (D45) = $2.37 per run at most |
+| Public IPv4 address on the running task | main | $0.005 an hour | at most $0.06 per run |
+| Ephemeral storage, the free 20 GB (one part at a time) | main | first 20 GB included; $0.000111 per GB-hour beyond | $0 |
+| CloudWatch Logs, /zz/ecs/parse, 14-day retention | main | $0.50 per GB ingested; storage $0.03 per GB-month | under $0.01 per run (a few hundred count lines) |
+| S3 PUTs for one month's parts (multipart, 5 MB pieces), stats and marker; deletes on a rerun are free | main | $0.005 per 1,000 PUT/LIST | under $0.05 per run |
+| Lichess download into the task; S3 traffic through the gateway endpoint | main | data transfer in and gateway endpoint free | $0 |
+| Total per month parsed | | | at most about $2.50 (12-hour cap); a 1-day run a few cents |
 
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |
-| ECS task to parse one Lichess month (a few hours; raw file streamed, not stored) | Z2 | not yet created; under $1 per month parsed |
 | Glue Spark job, one full-month run | Z2 | not yet created; $2-5 per run |
 | Lambda Stockfish checks | Z2, Z3 | not yet created; $0: sample sized to the free allowance |
 | S3 storage and Athena queries (the data itself) | Z2 on | not yet created; under $2 a month |

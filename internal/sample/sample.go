@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -121,36 +123,149 @@ func Run(ctx context.Context, client Getter, opts Options) (Result, error) {
 
 // copyUntil writes games to w until one is dated on or after cutoff.
 func copyUntil(ctx context.Context, w io.Writer, split *pgn.Splitter, cutoff time.Time) (int, error) {
-	games, undated := 0, 0
+	c := cutter{split: split, cutoff: cutoff}
 	for {
 		if err := ctx.Err(); err != nil {
-			return games, err
+			return c.games, err
 		}
-		raw, err := split.Next()
+		raw, err := c.next()
 		if errors.Is(err, io.EOF) {
-			return games, fmt.Errorf("stream ended after %d games, before the day cutoff", games)
+			return c.games, nil
 		}
 		if err != nil {
-			return games, fmt.Errorf("read monthly file: %w", err)
-		}
-		date, err := time.Parse("2006.01.02", pgn.Header(raw, "UTCDate"))
-		switch {
-		case err != nil:
-			// Kept, so the parser counts it.
-			if undated++; undated > maxUndated {
-				return games, fmt.Errorf("more than %d games without a readable UTCDate", maxUndated)
-			}
-		case !date.Before(cutoff):
-			if games == 0 {
-				return games, errors.New("the first game is already past the day cutoff")
-			}
-			return games, nil
+			return c.games, err
 		}
 		if _, err := w.Write(raw); err != nil {
-			return games, fmt.Errorf("write sample: %w", err)
+			return c.games, fmt.Errorf("write sample: %w", err)
 		}
-		games++
 	}
+}
+
+// cutter yields games until the first one dated on or after cutoff, then io.EOF.
+// A stream that ends before the cutoff is an error: the file was cut short.
+type cutter struct {
+	split   *pgn.Splitter
+	cutoff  time.Time
+	games   int
+	undated int
+}
+
+func (c *cutter) next() ([]byte, error) {
+	raw, err := c.split.Next()
+	if errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("stream ended after %d games, before the day cutoff", c.games)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read monthly file: %w", err)
+	}
+	date, err := time.Parse("2006.01.02", pgn.Header(raw, "UTCDate"))
+	switch {
+	case err != nil:
+		// Kept, so the parser counts it.
+		if c.undated++; c.undated > maxUndated {
+			return nil, fmt.Errorf("more than %d games without a readable UTCDate", maxUndated)
+		}
+	case !date.Before(c.cutoff):
+		if c.games == 0 {
+			return nil, errors.New("the first game is already past the day cutoff")
+		}
+		return nil, io.EOF
+	}
+	c.games++
+	return raw, nil
+}
+
+// monthFile matches the name of a Lichess standard rated monthly file.
+var monthFile = regexp.MustCompile(`^lichess_db_standard_rated_(\d{4}-\d{2})\.pgn\.zst$`)
+
+// MonthFromURL returns the YYYY-MM of a monthly file URL. Any other URL is
+// refused, because the holdout guard needs to know the month.
+func MonthFromURL(rawURL string) (string, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" {
+		return "", errors.New("input URL must be a Lichess monthly file, .../lichess_db_standard_rated_YYYY-MM.pgn.zst")
+	}
+	m := monthFile.FindStringSubmatch(filepath.Base(u.Path))
+	if m == nil {
+		return "", errors.New("input URL must be a Lichess monthly file, .../lichess_db_standard_rated_YYYY-MM.pgn.zst")
+	}
+	if _, err := time.Parse("2006-01", m[1]); err != nil {
+		return "", errors.New("input URL names an invalid month")
+	}
+	return m[1], nil
+}
+
+// Stream is a monthly file's decompressed PGN read straight from the
+// response, never written to disk (D45). Close it to end the transfer.
+type Stream struct {
+	Month string
+	body  io.ReadCloser
+	count *countingReader
+	dec   *zstd.Decoder
+	cut   *cutter // nil reads the whole month
+	buf   []byte
+	err   error
+}
+
+// OpenURL starts streaming a monthly file. days 0 means the whole month;
+// otherwise games stop at the first one past the first days days, with the
+// same limits as Run. The holdout month is always refused: there is no
+// override here (D23).
+func OpenURL(ctx context.Context, client Getter, rawURL string, days int) (*Stream, error) {
+	month, err := MonthFromURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if month == HoldoutMonth {
+		return nil, fmt.Errorf("%s is the holdout month (D23); streaming it is refused", HoldoutMonth)
+	}
+	first, _ := time.Parse("2006-01", month)
+	limit := first.AddDate(0, 1, -1).Day() - 1
+	if days < 0 || days > limit {
+		return nil, fmt.Errorf("days must be 0 (whole month) or between 1 and %d for %s", limit, month)
+	}
+
+	resp, err := client.Get(ctx, rawURL)
+	if err != nil {
+		return nil, err
+	}
+	count := &countingReader{r: resp.Body}
+	// Concurrency 1 decodes on demand, with no read-ahead goroutines.
+	dec, err := zstd.NewReader(count, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		resp.Body.Close()
+		return nil, fmt.Errorf("open zstd stream: %w", err)
+	}
+	s := &Stream{Month: month, body: resp.Body, count: count, dec: dec}
+	if days > 0 {
+		s.cut = &cutter{split: pgn.NewSplitter(dec), cutoff: first.AddDate(0, 0, days)}
+	}
+	return s, nil
+}
+
+// Read returns decompressed PGN.
+func (s *Stream) Read(p []byte) (int, error) {
+	if s.cut == nil {
+		return s.dec.Read(p)
+	}
+	for len(s.buf) == 0 {
+		if s.err != nil {
+			return 0, s.err
+		}
+		s.buf, s.err = s.cut.next()
+	}
+	n := copy(p, s.buf)
+	s.buf = s.buf[n:]
+	return n, nil
+}
+
+// BytesStreamed is the compressed bytes read from the response so far.
+func (s *Stream) BytesStreamed() int64 { return s.count.n }
+
+// Close stops the decoder and drops the connection if the body is unfinished.
+func (s *Stream) Close() error {
+	s.dec.Close()
+	return s.body.Close()
 }
 
 type countingReader struct {
