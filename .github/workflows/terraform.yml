@@ -79,7 +79,12 @@ jobs:
         with:
           fetch-depth: 0
       - name: Parser image tag
-        run: echo "TF_VAR_parser_image_tag=$(git log -1 --format=%H -- $PARSER_PATHS)" >> "$GITHUB_ENV"
+        working-directory: .
+        run: |
+          # shellcheck disable=SC2086 # PARSER_PATHS is a list of paths
+          tag=$(git log -1 --format=%H -- $PARSER_PATHS)
+          : "${tag:?no commit touches the parser paths}"
+          echo "TF_VAR_parser_image_tag=$tag" >> "$GITHUB_ENV"
       - name: Require bootstrap outputs
         env:
           PLAN_ROLE: ${{ vars.ZZ_PLAN_ROLE_ARN }}
@@ -152,7 +157,12 @@ jobs:
             exit 1
           fi
       - name: Parser image tag
-        run: echo "TF_VAR_parser_image_tag=$(git log -1 --format=%H -- $PARSER_PATHS)" >> "$GITHUB_ENV"
+        working-directory: .
+        run: |
+          # shellcheck disable=SC2086 # PARSER_PATHS is a list of paths
+          tag=$(git log -1 --format=%H -- $PARSER_PATHS)
+          : "${tag:?no commit touches the parser paths}"
+          echo "TF_VAR_parser_image_tag=$tag" >> "$GITHUB_ENV"
       - id: aws
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
