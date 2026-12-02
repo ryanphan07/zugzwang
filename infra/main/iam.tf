@@ -7,7 +7,8 @@ locals {
   boundary_arn = "arn:${local.partition}:iam::${local.account_id}:policy/zz/zz-workload-boundary"
   data_arn     = aws_s3_bucket.this["data"].arn
   glue_arn     = aws_s3_bucket.this["glue"].arn
-  arn_prefix   = "${local.partition}:${var.region}:${local.account_id}"
+  logs_arn     = "arn:${local.partition}:logs:${var.region}:${local.account_id}"
+  glue_cat_arn = "arn:${local.partition}:glue:${var.region}:${local.account_id}"
   glue_db      = "zz"
 }
 
@@ -63,7 +64,7 @@ data "aws_iam_policy_document" "glue" {
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["arn:${local.arn_prefix}:log-group:/aws-glue/*"]
+    resources = ["${local.logs_arn}:log-group:/aws-glue/*"]
   }
 
   # Athena tables over the results live in one Glue database.
@@ -82,9 +83,9 @@ data "aws_iam_policy_document" "glue" {
       "glue:BatchCreatePartition",
     ]
     resources = [
-      "arn:${local.arn_prefix}:catalog",
-      "arn:${local.arn_prefix}:database/${local.glue_db}",
-      "arn:${local.arn_prefix}:table/${local.glue_db}/*",
+      "${local.glue_cat_arn}:catalog",
+      "${local.glue_cat_arn}:database/${local.glue_db}",
+      "${local.glue_cat_arn}:table/${local.glue_db}/*",
     ]
   }
 
@@ -142,7 +143,7 @@ data "aws_iam_policy_document" "engine" {
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["arn:${local.arn_prefix}:log-group:/aws/lambda/zz-*"]
+    resources = ["${local.logs_arn}:log-group:/aws/lambda/zz-*"]
   }
 }
 
