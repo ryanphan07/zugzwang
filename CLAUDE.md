@@ -12,9 +12,9 @@ Context is cleared after every session. Anything not written into the repo is lo
 - main is protected: all changes go through a PR. Branch names: `z<phase>-s<NN>-<slug>` (for example `z1-s01-scaffold`) or `qt-<slug>` for a quick task.
 
 ## Current phase
-Z1 (parser and research plan, D1-D16): in progress (docs/STATUS.md). Z1 builds the Lichess PGN parser, the pre-registered analysis plan, local PySpark on a few days of games, and readers for Ryan's own Chess.com and Lichess history. Nothing runs on AWS yet; the AWS account is created only when Z2 starts (D8).
+Z2 (AWS, the full-month finding and engine checks): in progress (docs/STATUS.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
 Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, nudges); Z4 load tests, launch and write-up.
-Not yet in scope: anything on AWS, Kafka, sign-in, nudges, Stockfish, any frontend beyond Go templates (D12).
+Not yet in scope: Kafka, sign-in, nudges, Stockfish, any frontend beyond Go templates (D12).
 
 ## Data and account rules (hard requirements)
 - Population data is Lichess's open database (CC0). Never download a full monthly file in a session: use `make sample` (bounded by days, streamed, stops early) or committed fixtures. Raw downloads live under `data/`, which is git-ignored; never commit anything under it.

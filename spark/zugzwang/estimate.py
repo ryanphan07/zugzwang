@@ -27,6 +27,9 @@ REPLICATES = 1000
 ALPHA = 0.05
 EFFECT_FLOOR = 0.01  # D25: |estimate| must reach 1 point of expected score
 MIN_BASELINE_GAMES = 10
+# Sums run in exact decimal: double addition depends on the order Spark's tasks finish,
+# which broke D30's identical reruns. 18 places is far below any residual's precision.
+EXACT = "decimal(38,18)"
 # The pre-registered loss-type family (D14, D28). Blunder and humiliation need Stockfish (Z2).
 LOSS_TYPES = ("blunder", "time_trouble", "cheeky", "humiliation")
 ENGINE_FREE_LOSS_TYPES = ("time_trouble", "cheeky")
@@ -66,7 +69,10 @@ def deviations(games: DataFrame) -> DataFrame:
     base = (
         games.filter("in_baseline")
         .groupBy("player_key", "speed_class")
-        .agg(F.avg("residual").alias("baseline"), F.count("*").alias("baseline_games"))
+        .agg(
+            (F.sum(F.col("residual").cast(EXACT)) / F.count("*")).cast("double").alias("baseline"),
+            F.count("*").alias("baseline_games"),
+        )
         .filter(F.col("baseline_games") >= MIN_BASELINE_GAMES)
     )
     return games.join(base, ["player_key", "speed_class"]).withColumn(
@@ -98,11 +104,13 @@ def _groups(dev: DataFrame, loss_types: Sequence[str]) -> DataFrame:
 
 def _player_sums(grouped: DataFrame) -> DataFrame:
     """Per (player, group): s = sum of dev, n = games. The "pp:" groups weight each player 1."""
-    per = grouped.groupBy("player_key", "group").agg(F.sum("dev").alias("s"), F.count("*").alias("n"))
+    per = grouped.groupBy("player_key", "group").agg(
+        F.sum(F.col("dev").cast(EXACT)).cast(EXACT).alias("s"), F.count("*").alias("n")
+    )
     pp = per.filter(F.col("group").isin("h1", "h2")).select(
         "player_key",
         F.concat(F.lit("pp:"), "group").alias("group"),
-        (F.col("s") / F.col("n")).alias("s"),
+        (F.col("s") / F.col("n")).cast(EXACT).alias("s"),
         F.lit(1).cast("long").alias("n"),
     )
     return per.unionByName(pp)
@@ -162,7 +170,7 @@ def estimate(
     the types given) and "secondary" (per-player means and breakdowns; unadjusted, exploratory)."""
     sums = _player_sums(_groups(deviations(games), loss_types)).cache()
     totals = {
-        r["group"]: (r["s"], r["n"], r["players"])
+        r["group"]: (float(r["s"]), r["n"], r["players"])
         for r in sums.groupBy("group")
         .agg(F.sum("s").alias("s"), F.sum("n").alias("n"), F.countDistinct("player_key").alias("players"))
         .collect()
@@ -183,7 +191,7 @@ def estimate(
     sums.unpersist()
     reps: dict[int, dict[str, tuple[float, float]]] = {r: {} for r in range(replicates)}
     for row in boot:
-        reps[row["replicate"]][row["group"]] = (row["s"], row["n"])
+        reps[row["replicate"]][row["group"]] = (float(row["s"]), row["n"])
 
     def mean(table: dict, group: str) -> float:
         s, n = table.get(group, (0.0, 0))[:2]
