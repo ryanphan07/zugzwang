@@ -37,7 +37,7 @@ jobs:
   run:
     runs-on: ubuntu-latest
     environment: aws-apply
-    # GitHub's limit for hosted runners. The task's own cap is 12 hours (D45):
+    # GitHub's limit for hosted runners. The task's own cap is 20 hours (D49):
     # if this job times out the task keeps running; rerun with task_id to wait.
     timeout-minutes: 360
     permissions:

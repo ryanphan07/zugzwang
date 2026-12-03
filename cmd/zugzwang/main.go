@@ -95,9 +95,9 @@ func runSample(ctx context.Context, args []string) error {
 	return nil
 }
 
-// maxStreamTime caps a parse that streams a monthly file (D45): the ECS task
+// maxStreamTime caps a parse that streams a monthly file (D49): the ECS task
 // stops itself rather than run, and bill, without end.
-const maxStreamTime = 12 * time.Hour
+const maxStreamTime = 20 * time.Hour
 
 func runParse(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("parse", flag.ContinueOnError)

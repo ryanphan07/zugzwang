@@ -288,3 +288,9 @@ Decision: infra/bootstrap's zz-workload-boundary gains one statement: ssm:GetPar
 Alternative: pass the secrets as run-task environment overrides from GitHub secrets; keep them in an S3 object (the boundary allows s3:*); leave the boundary and stop the session.
 Why: the Z2-S2 brief puts the secrets in SSM and has ECS inject them through the execution role, which must carry the boundary, and the boundary had no SSM action, so the task could never start. Ryan chose this option in the session when asked. Overrides would show the salt in the ECS API and CloudTrail; an S3 object would be readable by zz-plan's ReadOnlyAccess.
 Tradeoff: any role CI creates may now read /zz/ parameters if its own policy also allows it; the role policies, not the boundary, keep zz-glue and zz-engine away from them. The brief listed widening the boundary as out of scope; this entry records the exception.
+
+## D49 — 2026-12-02 — A URL parse is capped at 20 hours
+Decision: Supersedes the 12-hour cap in D45; the cap is now 20 hours (cmd/zugzwang maxStreamTime). This also replaces the figure in D46's tradeoff. Nothing else in D45 or D46 changes.
+Alternative: leave the cap at 12 hours, find the bottleneck first (download speed or parser) and add a measurement for it later.
+Why: at the stream rate measured by the 1-day run of 2026-10 (METRICS.md rows dated 2026-12-02, "Month parse on ECS 2026-10 day 1"), the full month would take longer than 12 hours and be cut off before _SUCCESS.
+Tradeoff: a stuck task can now cost up to 20 hours of Fargate before it stops (docs/budget.md). The estimate assumes the full month streams at about the 1-day rate; the bottleneck is still unknown.

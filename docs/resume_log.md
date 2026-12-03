@@ -13,3 +13,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go (aws-sdk-go-v2 S3 upload manager behind a two-method interface, httptest fake S3 and recorded-fixture HTTP replay, streaming zstd), Docker multi-stage distroless image, Terraform (ECS, IAM with a permissions boundary, SSM write-only values, CloudWatch Logs), GitHub Actions with OIDC and an approval environment, IAM Access Analyzer policy lint.
 **Measured:** METRICS.md rows dated 2026-12-02: Count gate 2026-10 (Lichess published games), Count gate Hugging Face months 2025-10 to 2026-10.
 **Unverified:** everything on AWS: the apply, the 1-day and full-month task runs, the Access Analyzer step's permissions, Fargate prices for us-east-2 from AWS's own table.
+
+## 2026-12-02 — qt-raise-parse-cap
+**Built:** The 1-day month parse on AWS (ECS Fargate to S3) ran from the dispatch workflow and exited 0; its counts are recorded and the streaming cap is raised for the full month.
+**How:** Go (context timeout), ECS Fargate, S3, GitHub Actions dispatch workflow with an approval environment.
+**Measured:** METRICS.md rows dated 2026-12-02: Month parse on ECS 2026-10 day 1.
+**Unverified:** the full-month run and the D47 count gate.
