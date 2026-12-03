@@ -25,13 +25,13 @@ Fargate prices read 2026-12-02 from third-party tables (DEV Community, CloudZero
 | --- | --- | --- | --- |
 | ECS cluster zz, task definition zz-parse, security group zz-parse, roles zz-parse and zz-parse-exec | main | free | $0 |
 | SSM parameters /zz/ZZ_PLAYER_SALT, /zz/ZZ_CONTACT_EMAIL (Standard tier, AWS managed key aws/ssm) | main | free | $0 |
-| Fargate task, 4 vCPU and 8 GB, Linux/x86, only while a run-month task runs | main | $0.04048 per vCPU-hour, $0.004445 per GB-hour: $0.1975 an hour | $0.20 an hour; hard cap 12 h (D45) = $2.37 per run at most |
-| Public IPv4 address on the running task | main | $0.005 an hour | at most $0.06 per run |
+| Fargate task, 4 vCPU and 8 GB, Linux/x86, only while a run-month task runs | main | $0.04048 per vCPU-hour, $0.004445 per GB-hour: $0.1975 an hour | hard cap 20 h (D49): 20 h x $0.1975 = $3.95 per run at most |
+| Public IPv4 address on the running task | main | $0.005 an hour | 20 h x $0.005 = $0.10 per run at most |
 | Ephemeral storage, the free 20 GB (one part at a time) | main | first 20 GB included; $0.000111 per GB-hour beyond | $0 |
 | CloudWatch Logs, /zz/ecs/parse, 14-day retention | main | $0.50 per GB ingested; storage $0.03 per GB-month | under $0.01 per run (a few hundred count lines) |
 | S3 PUTs for one month's parts (multipart, 5 MB pieces), stats and marker; deletes on a rerun are free | main | $0.005 per 1,000 PUT/LIST | under $0.05 per run |
 | Lichess download into the task; S3 traffic through the gateway endpoint | main | data transfer in and gateway endpoint free | $0 |
-| Total per month parsed | | | at most about $2.50 (12-hour cap); a 1-day run a few cents |
+| Total per month parsed | | | $3.95 + $0.10 + under $0.05 (S3) + under $0.01 (logs): about $4.1 per run at the 20-hour cap (D49); a 1-day run costs far less |
 
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
