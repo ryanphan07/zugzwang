@@ -19,3 +19,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go (context timeout), ECS Fargate, S3, GitHub Actions dispatch workflow with an approval environment.
 **Measured:** METRICS.md rows dated 2026-12-02: Month parse on ECS 2026-10 day 1.
 **Unverified:** the full-month run and the D47 count gate.
+
+## 2026-12-03 — qt-record-full-month
+**Built:** The full month 2026-10 was parsed on AWS (ECS Fargate, streamed from Lichess to Parquet on S3) and its game count matched Lichess's published count.
+**How:** Go streaming parser, zstd, Parquet, ECS Fargate, S3, GitHub Actions dispatch workflow with an approval environment.
+**Measured:** METRICS.md rows dated 2026-12-03: Month parse on ECS 2026-10 full month, Count gate 2026-10 full month, Month parse on ECS 2026-10 failed first attempt.
+**Unverified:** reading the Parquet output from Glue (Z2-S3).
