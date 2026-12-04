@@ -294,3 +294,9 @@ Decision: Supersedes the 12-hour cap in D45; the cap is now 20 hours (cmd/zugzwa
 Alternative: leave the cap at 12 hours, find the bottleneck first (download speed or parser) and add a measurement for it later.
 Why: at the stream rate measured by the 1-day run of 2026-10 (METRICS.md rows dated 2026-12-02, "Month parse on ECS 2026-10 day 1"), the full month would take longer than 12 hours and be cut off before _SUCCESS.
 Tradeoff: a stuck task can now cost up to 20 hours of Fargate before it stops (docs/budget.md). The estimate assumes the full month streams at about the 1-day rate; the bottleneck is still unknown.
+
+## D50 — 2026-12-03 — Resume support for the month parse is deferred, not scheduled
+Decision: The month parse keeps no retry and no resume. The first full-month attempt of 2026-10 was lost to a connection reset late in the stream; the rerun completed and passed the D47 gate (METRICS.md rows dated 2026-12-03). With that month done, resume support is deferred with no session assigned.
+Alternative: add HTTP Range-based resume now.
+Why: the discovery month is on S3 and complete, so resume would not change any result already needed, and Z2-S3 does not depend on it.
+Tradeoff: another reset on a later month (the holdout, 2026-11) would lose that whole run again, with its time and Fargate cost.
