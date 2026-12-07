@@ -33,7 +33,7 @@ reconcile:
 	@test -n "$(IN)" && test -n "$(MONTH)" || { echo "usage: make reconcile IN=<parse OUT dir> MONTH=YYYY-MM"; exit 2; }
 	go run ./cmd/zugzwang reconcile -in "$(IN)" -month "$(MONTH)"
 
-# PySpark matching AWS Glue 6.0, in Docker (D31). The image holds only the
+# PySpark matching AWS Glue 6.1, in Docker (D31, D51). The image holds only the
 # dependencies; the repository is mounted read-only.
 SPARK_IMAGE := zugzwang-spark
 # Root inside the container: Hadoop refuses a UID with no passwd entry.

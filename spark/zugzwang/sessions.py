@@ -12,11 +12,11 @@ import argparse
 import json
 import os
 import time
-from pathlib import Path
 
 from pyspark.sql import Column, DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
+from zugzwang import fs
 from zugzwang.traps import played_by_opponent
 
 # The columns the job reads; Parquet skips the rest.
@@ -227,27 +227,38 @@ def summarize(out: DataFrame, rows_read: int, excluded: dict[str, int], session_
     }
 
 
-def run(spark: SparkSession, in_path: str, out_path: str, session_gap_s: float = SESSION_GAP_S) -> dict:
-    """Writes OUT/player_games (partitioned by speed_class) and OUT/summary.json; returns the summary."""
-    df = spark.read.parquet(in_path).select(INPUT_COLUMNS)
+def write_table(df: DataFrame, out_path: str, session_gap_s: float = SESSION_GAP_S) -> dict:
+    """Writes OUT/player_games (partitioned by speed_class) from the parser's rows; returns the summary."""
+    df = df.select(INPUT_COLUMNS)
     rows_read = df.count()
     excluded = excluded_counts(df)
-    games_path = str(Path(out_path) / "player_games")
+    games_path = fs.join(out_path, "player_games")
     build(df, session_gap_s).write.mode("overwrite").partitionBy("speed_class").parquet(games_path)
-    summary = summarize(spark.read.parquet(games_path), rows_read, excluded, session_gap_s)
-    (Path(out_path) / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    return summarize(df.sparkSession.read.parquet(games_path), rows_read, excluded, session_gap_s)
+
+
+def run(spark: SparkSession, in_path: str, out_path: str, session_gap_s: float = SESSION_GAP_S) -> dict:
+    """Writes OUT/player_games (partitioned by speed_class) and OUT/summary.json; returns the summary."""
+    summary = write_table(spark.read.parquet(in_path), out_path, session_gap_s)
+    text = json.dumps(summary, indent=2, sort_keys=True) + "\n"
+    fs.write_text(spark, fs.join(out_path, "summary.json"), text)
     return summary
 
 
-def session(driver_memory: str = "4g", master: str = "local[*]") -> SparkSession:
+def session(driver_memory: str | None = "4g", master: str | None = "local[*]") -> SparkSession:
+    """master=None keeps the cluster's own (AWS Glue); the UTC and TIMESTAMP_MICROS settings hold on both."""
+    builder = SparkSession.builder.appName("zugzwang-sessions")
+    if master is not None:
+        builder = (
+            builder.master(master)
+            .config("spark.ui.enabled", "false")
+            .config("spark.ui.showConsoleProgress", "false")
+        )
+    if driver_memory is not None:
+        builder = builder.config("spark.driver.memory", driver_memory)
     return (
-        SparkSession.builder.master(master)
-        .appName("zugzwang-sessions")
-        .config("spark.driver.memory", driver_memory)
-        .config("spark.sql.session.timeZone", "UTC")
+        builder.config("spark.sql.session.timeZone", "UTC")
         .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
-        .config("spark.ui.enabled", "false")
-        .config("spark.ui.showConsoleProgress", "false")
         .getOrCreate()
     )
 

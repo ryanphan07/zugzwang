@@ -34,7 +34,7 @@ Gate: parser counts match exactly; plan committed before any full-month run. Rya
 ### Z2 — AWS, the full-scale finding and engine checks (about 5 sessions; 30 min)
 1. Terraform foundation: remote state, VPC without NAT, S3, ECR, IAM, GitHub OIDC, budget alarms; plan on PR, apply on merge after approval.
 2. Month parse on AWS (D45): the Go parser on ECS Fargate streams the discovery month from Lichess into Parquet on S3; count gate against Lichess's published total (D47).
-3. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables.
+3. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables. H1, H2 and the secondary breakdowns only; the loss-type family runs once, after step 4 adds the engine types (D54).
 4. Engine checks on Lambda: measure one check's cost, size the sample, run it and Ryan's losses, join labels in Glue.
 5. Holdout confirmation and a draft findings page.
 Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).

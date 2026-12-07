@@ -1,0 +1,70 @@
+name: Run month on Glue
+
+# D56. Starts one run of the zz-month Glue job (D52, D53) over
+# s3://zz-data-*/parquet/month=<MONTH>/, waits for it to end and fails unless
+# it succeeded. For a full month it then checks Athena's row counts against
+# the run's summary.json and shows H1 and H2 labelled "discovery month, not
+# confirmed". Builds and applies nothing: the job, its script and the Athena
+# tables come from terraform.yml's apply. The job runs in the aws-apply
+# environment, so every run waits for Ryan's approval, and assumes zz-apply.
+on:
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "Month to run, YYYY-MM. The holdout month 2026-11 is refused (D23)."
+        required: true
+        type: string
+      days:
+        description: "First n days only (counts and timings, no estimates); blank runs the whole month."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-glue
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: aws-apply
+    # The Glue job's own timeout is 180 minutes (D52); this leaves room for
+    # queueing and the Athena checks.
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        env:
+          MONTH: ${{ inputs.month }}
+          DAYS: ${{ inputs.days }}
+        run: bash .github/scripts/run-glue.sh check
+      - name: Require bootstrap outputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: |
+          if [ -z "$APPLY_ROLE" ]; then
+            echo "::error::Set ZZ_APPLY_ROLE_ARN (infra/bootstrap/README.md)."
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          role-session-name: zz-run-glue-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Run the Glue job, then reconcile counts
+        working-directory: ${{ runner.temp }}
+        env:
+          MONTH: ${{ inputs.month }}
+          DAYS: ${{ inputs.days }}
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/run-glue.sh" run
