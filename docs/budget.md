@@ -33,12 +33,23 @@ Fargate prices read 2026-12-02 from third-party tables (DEV Community, CloudZero
 | Lichess download into the task; S3 traffic through the gateway endpoint | main | data transfer in and gateway endpoint free | $0 |
 | Total per month parsed | | | $3.95 + $0.10 + under $0.05 (S3) + under $0.01 (logs): about $4.1 per run at the 20-hour cap (D49); a 1-day run costs far less |
 
+## Created by Z2-S3 (infra/main glue.tf, athena.tf; D52, D55, D56)
+Read 2026-12-06 from AWS's public price list files for us-east-2 (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSGlue/current/us-east-2/index.json, published 2026-12-01; AmazonAthena likewise, published 2026-12-01). Glue in US East (Ohio): "AWS Glue ETL Job Run Glue 6.0+" $0.308 per DPU-hour (x86), "Graviton Glue 6.0+" $0.277, the older "AWS Glue ETL job" rate $0.44. zz-month runs x86 G.1X because the AWS provider does not accept G.1X.GRAVITON yet (D52), so the cap uses $0.308, the highest Glue 6.x x86 Spark job rate in the Ohio file; at the $0.44 rate, if 6.1 were billed at it, the cap would be $13.20. https://aws.amazon.com/glue/pricing/: billed per second with a 1-minute minimum (Glue 2.0 and later). A G.1X worker is 1 DPU (https://docs.aws.amazon.com/glue/latest/dg/worker-types.html). Athena in Ohio: $5.00 per TB scanned (price list); https://aws.amazon.com/athena/pricing/: rounded up to the MB with a 10 MB minimum per query, DDL and failed queries free, cancelled queries billed for what they scanned. Data Catalog: first million objects and first million requests a month free.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| Glue job zz-month (Glue 6.1, 10 x G.1X x86, 3-hour timeout, managed scaling off, no retries, one run at a time), only while a run-glue run runs | main | $0.308 per DPU-hour (Ohio, Glue 6.0+ x86) | hard cap 10 DPU x 3 h x $0.308 = $9.24 per run at most; a 1-day smoke run is billed by the second |
+| Glue Data Catalog database zz, tables parsed and player_games (partition projection, no partitions stored, no crawler) | main | first 1,000,000 objects and 1,000,000 requests a month free | $0 |
+| Athena workgroup zz (engine version 3, 10 GB per-query scan cutoff) and named count queries | main | $5 per TB scanned; workgroups and named queries free | a count(*) over Parquet reads footers only: 2 counts x the 10 MB minimum = $0.0001 per full-month run; any one query at most 10 GB x $5/TB = $0.05 |
+| S3 objects scripts/glue_month.py and scripts/zugzwang.zip (a few KB), Spark event logs (spark-logs/, 14 days), Glue tmp/ and athena-results/ (7 days) | main | $0.023 per GB-month; $0.005 per 1,000 PUTs | under $0.01 a month |
+| CloudWatch Logs for Glue runs (/aws-glue/*; Glue's default groups, no retention set by Terraform) | main | $0.50 per GB ingested; $0.03 per GB-month | under $0.05 per run (Spark's WARN-level driver and executor logs) |
+| Results Parquet under results/month=M/ (about the parser's month in size) | main | $0.023 per GB-month | the full-month Parquet size x $0.023 a month; recorded in METRICS.md once measured |
+| Total per full-month run | | | at most $9.24 (Glue cap) + under $0.10 (Athena, logs, S3) |
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |
-| Glue Spark job, one full-month run | Z2 | not yet created; $2-5 per run |
 | Lambda Stockfish checks | Z2, Z3 | not yet created; $0: sample sized to the free allowance |
-| S3 storage and Athena queries (the data itself) | Z2 on | not yet created; under $2 a month |
+| S3 storage of the data itself beyond the rows above | Z2 on | under $2 a month |
 | One EC2 host (Kafka, Postgres, monitoring, Go services) with its disk and public IP | Z3 on | not yet created; about $30 a month |
 | Load balancer for the load test | one week in Z4 | not yet created; about $4 |
 

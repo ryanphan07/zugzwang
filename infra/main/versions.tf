@@ -9,6 +9,11 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.74"
     }
+    # Zips the zugzwang package for Glue's --extra-py-files (D52).
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.7"
+    }
   }
 
   # The bucket comes from infra/bootstrap's output, passed at init time

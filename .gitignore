@@ -29,6 +29,7 @@ __pycache__/
 *.tfstate
 *.tfstate.*
 *.tfvars
+infra/main/.build/
 !*.tfvars.example
 
 # Local tooling

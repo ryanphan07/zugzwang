@@ -47,3 +47,15 @@ output "parse_security_group_id" {
 output "parse_secret_parameters" {
   value = [for p in aws_ssm_parameter.parse : p.name]
 }
+
+output "glue_job_name" {
+  value = aws_glue_job.month.name
+}
+
+output "glue_database" {
+  value = aws_glue_catalog_database.zz.name
+}
+
+output "athena_workgroup" {
+  value = aws_athena_workgroup.zz.name
+}

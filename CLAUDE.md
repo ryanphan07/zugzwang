@@ -32,7 +32,7 @@ Not yet in scope: Kafka, sign-in, nudges, Stockfish, any frontend beyond Go temp
 - No resource that costs money unless `docs/budget.md` lists it with an estimate. Never add a NAT gateway, MSK, EKS, EMR, Kinesis or RDS without a decisions entry that supersedes D4, D5 or D7.
 
 ## Stack
-Go 1.24 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 host on AWS, D7), Kafka in KRaft mode (from Z3, D4), Parquet on S3, PySpark (local in Docker in Z1, AWS Glue from Z2, D5) with uv for the Python side, Stockfish on AWS Lambda (Z2, D6), Terraform, GitHub Actions, Prometheus + Grafana, k6. Pages are Go templates with Server-Sent Events, no frontend framework (D12). Nudges go to the live page and ntfy (D13).
+Go 1.24 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 host on AWS, D7), Kafka in KRaft mode (from Z3, D4), Parquet on S3, PySpark (local in Docker in Z1, AWS Glue 6.1 from Z2, D5, D51) with uv for the Python side, Stockfish on AWS Lambda (Z2, D6), Terraform, GitHub Actions, Prometheus + Grafana, k6. Pages are Go templates with Server-Sent Events, no frontend framework (D12). Nudges go to the live page and ntfy (D13).
 
 ## Commands
 ```
@@ -41,7 +41,7 @@ make test            # go test -race ./...
 make check           # lint, test, spark-check; the gate before every commit (needs Docker)
 make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL); refuses the holdout month (D23)
 make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)
-make spark-check     # build the Spark image (Glue 6.0's Spark and Python, D31); ruff and pytest in it
+make spark-check     # build the Spark image (Glue 6.1's Spark and Python, D51); ruff and pytest in it
 make spark-local IN=<parquet dir> OUT=<dir>   # sessions job in Docker: OUT/player_games and OUT/summary.json (counts only)
 make my-history [SITE=chesscom|lichess]   # Ryan's two accounts only, into data/personal/<site>/parquet (D33, D34); needs ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT, ZZ_CHESSCOM_USER, ZZ_LICHESS_USER
 make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs Hugging Face; footer and range reads only, 200 MB cap; exits 1 on a mismatch (D35)
