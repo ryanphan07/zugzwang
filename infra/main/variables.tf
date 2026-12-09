@@ -30,3 +30,9 @@ variable "parser_image_tag" {
     error_message = "parser_image_tag must be a full git commit SHA."
   }
 }
+
+variable "glue_job_enabled" {
+  description = "Create the Glue job zz-month. False because AWS denies Glue CreateJob for this account (AccessDeniedException, support case 179661965000557; D57). Set true when AWS lifts the denial."
+  type        = bool
+  default     = false
+}

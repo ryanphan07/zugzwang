@@ -49,7 +49,7 @@ output "parse_secret_parameters" {
 }
 
 output "glue_job_name" {
-  value = aws_glue_job.month.name
+  value = one(aws_glue_job.month[*].name)
 }
 
 output "glue_database" {
