@@ -25,9 +25,9 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4
 - `make engine-check`: pass; all-worker and 1-worker runs byte-identical; equal to the golden labels (8 labelled fixture losses).
 - Real data: two Lichess LIMIT=32 reruns gave byte-identical Parquet. Real runs: METRICS.md rows dated 2026-12-09 "Engine labels, Ryan ...".
 - Each run's _label_stats.json wall time exceeds the shell's `time` of the make call (Lichess 1867.0 s vs 28m21s); the cause is not established (WSL or Docker clock?).
+- CI on PR #13: go, spark, engine, terraform check and plan pass; the engine job matched the golden labels on a GitHub runner (instruction set not recorded).
 
 ## Not verified
-- CI's engine job on a GitHub runner's CPU (another instruction set than this machine's avx512icl): the golden labels must still match. If they do not, stop and report; never loosen.
 - Seconds per loss with one engine per core and no SMT contention (S4b must measure Lambda's own time per loss).
 
 ## Open issues and questions
