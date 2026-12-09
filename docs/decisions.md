@@ -336,3 +336,9 @@ Decision: .github/workflows/run-glue.yml (inputs month and days) in environment 
 Alternative: start runs from the apply job; a Glue trigger or schedule; Step Functions.
 Why: each run costs money, so each needs Ryan's approval; checking Athena's counts against the job's own counts proves the tables read exactly what the job wrote.
 Tradeoff: the estimates appear in a public Actions job summary as soon as the run ends (aggregates only); cancelling the workflow does not stop a Glue run.
+
+## D57 — 2026-12-09 — The Glue job is off while AWS denies Glue jobs for this account
+Decision: AWS denies Glue CreateJob for this account ("AccessDeniedException: Account is denied access", main apply run 47750907497; support case 179661965000557). infra/main has variable glue_job_enabled (default false); aws_glue_job.month has count = 0 when it is false, and the glue_job_name output is null. The script and package uploads, the Data Catalog database and tables, the Athena workgroup and the named queries stay. run-glue.sh checks with a read-only glue get-job and fails with "zz-month does not exist: glue_job_enabled is false (D57)". Where the Spark month job runs instead is not decided here.
+Alternative: delete glue.tf and the run-glue files; leave applies failing until AWS replies.
+Why: applies must pass for Z2-S4 work; keeping the code means turning Glue back on is one variable.
+Tradeoff: dead code until AWS replies or a later decision replaces Glue; D52 and D56 stay in force but cannot run.

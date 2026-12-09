@@ -66,6 +66,10 @@ find_bucket() {
 
 start_run() {
   local args
+  if ! aws glue get-job --job-name "$JOB" >/dev/null 2>&1; then
+    echo "::error::$JOB does not exist: glue_job_enabled is false (D57)"
+    exit 1
+  fi
   args=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" \
     '{"--month": $m, "--data": "s3://\($b)"} + (if $d == "" then {} else {"--days": $d} end)')
   RUN_ID=$(aws glue start-job-run --job-name "$JOB" --arguments "$args" --query JobRunId --output text)

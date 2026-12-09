@@ -39,7 +39,9 @@ resource "aws_s3_object" "glue_script" {
   etag   = filemd5("${local.spark_dir}/glue_month.py")
 }
 
+# Off while AWS denies Glue jobs for this account (D57).
 resource "aws_glue_job" "month" {
+  count             = var.glue_job_enabled ? 1 : 0
   name              = "zz-month"
   description       = "Zugzwang: sessions job and H1/H2 estimators over one month (D52, D53)."
   role_arn          = aws_iam_role.glue.arn
