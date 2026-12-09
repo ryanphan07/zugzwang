@@ -210,3 +210,8 @@ Every value must be an exact number with its source (a make target, a CI run, an
 
 | metric | value | date | how measured | commit |
 |---|---|---|---|---|
+| Lambda account limit, us-east-2: ConcurrentExecutions | 10 | 2026-12-09 | `aws lambda get-account-settings` in terraform.yml's plan job preflight (zz-plan, read-only), run 48303395699 | fe1a0f0 (PR #14) |
+| Lambda account limit, us-east-2: UnreservedConcurrentExecutions | 10 | 2026-12-09 | `aws lambda get-account-settings` in terraform.yml's plan job preflight (zz-plan, read-only), run 48303395699 | fe1a0f0 (PR #14) |
+| Lambda service quota, us-east-2: "Concurrent executions" | 10.0 | 2026-12-09 | `aws service-quotas list-service-quotas --service-code lambda` in terraform.yml's plan job preflight, run 48303395699 | fe1a0f0 (PR #14) |
+| Engine image, uncompressed size, bytes | 330337275 | 2026-12-09 | `docker image inspect zugzwang-engine --format '{{.Size}}'` after `make engine-image`; Ryan's laptop, WSL2 | 0056e9b (PR #14) |
+| Engine image, compressed size, bytes (proxy for ECR storage: `docker save` tarball through gzip -1, not ECR's own figure) | 116733362 | 2026-12-09 | `docker save zugzwang-engine \| gzip -1 \| wc -c` after `make engine-image`; Ryan's laptop, WSL2 | 0056e9b (PR #14) |

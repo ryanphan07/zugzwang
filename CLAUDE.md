@@ -48,6 +48,8 @@ make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs 
 make engine-image    # labeler + pinned Stockfish 19 image, engine/Dockerfile (D59)
 make label IN=<parquet dir> OUT=<dir under data/> [LIMIT=n] [SITE=chesscom|lichess]   # blunder/humiliation labels and OUT/_label_stats.json (D60); SITE keeps that account's own losses (D62)
 make engine-check    # real Stockfish on the fixture losses, twice; byte-identical and equal to testdata/golden/engine_labels.json (UPDATE=1 rewrites)
+zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket <zz-data-*> [-concurrency n]   # Lambda fan-out (D64); runs only from the run-engine workflow
+gh workflow run run-engine.yml -f mode=check|probe|sample -f month=YYYY-MM   # Ryan approves aws-apply; a rerun resumes from the S3 shards
 go test ./internal/... -update          # rewrite testdata/golden/ and testdata/parquet/fixtures/; every internal test package imports internal/testflag
 ```
 `make sample` and `make parse` read `.env` through `internal/config`; variables already set win.

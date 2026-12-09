@@ -45,10 +45,21 @@ Read 2026-12-06 from AWS's public price list files for us-east-2 (https://pricin
 | Results Parquet under results/month=M/ (about the parser's month in size) | main | $0.023 per GB-month | the full-month Parquet size x $0.023 a month; recorded in METRICS.md once measured |
 | Total per full-month run | | | at most $9.24 (Glue cap) + under $0.10 (Athena, logs, S3) |
 
+## Created by Z2-S4b (infra/main lambda.tf, ecr.tf; D63, D64, D66)
+Lambda prices read 2026-12-09 from AWS's public price list for us-east-2 (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSLambda/current/us-east-2/index.json, publicationDate 2026-11-25T20:57:55Z): x86 duration (usagetype USE2-Lambda-GB-Second, first tier up to 6,000,000,000 GB-s) $0.0000166667 per GB-second; requests (USE2-Request) $0.0000002 per request, that is $0.20 per million; ephemeral storage (USE2-Lambda-Storage-GB-Second) $0.0000000309 per GB-second beyond the free 512 MB. Free allowance (https://aws.amazon.com/free/compute, read 2026-12-09): 1,000,000 requests and 400,000 GB-seconds a month, "always free ... on the Free and Paid plan", and "Use your credits to evaluate beyond these monthly limits". The ECR, Logs and S3 rates are the ones in the rows above (not re-read for Ohio). Data transfer out to the internet (the runner) is $0.09 per GB after AWS's 100 GB a month free; that rate was not re-read this session.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| Lambda function zz-engine (x86_64, 1,769 MB, 900 s timeout, 512 MB ephemeral storage, no VPC, no provisioned or reserved concurrency), only while run-engine runs | main | $0.0000166667 per GB-s and $0.20 per million requests beyond the free allowance | $0: the sample is sized to 150,000 GB-s per data month (D66) and the breaker stops each month's engine/ prefix before 160,000 GB-s (D64), so discovery and holdout together stay under 320,000 of the 400,000 free GB-s even in one calendar month; requests are a few thousand per run against 1,000,000 free |
+| ECR repository zz-engine (keeps 3 images, untagged expire after a day, basic scan on push) and its pull policy | main | $0.10 per GB-month; policy and basic scanning free | image size: METRICS.md row "Engine image, compressed size" (2026-12-09); 3 images x that size x $0.10, under $0.05 a month (layers shared between tags are stored once) |
+| CloudWatch Logs /aws/lambda/zz-engine, 14-day retention | main | $0.50 per GB ingested; $0.03 per GB-month | under $0.01 a month: the function logs only Lambda's START, END and REPORT lines |
+| S3 objects under engine/month=M/ (select.json, one JSON per shard, _engine_stats.json, labels Parquet) | main | $0.023 per GB-month; $0.005 per 1,000 PUT/LIST; $0.0004 per 1,000 GET | under $0.01 a month: a few hundred PUTs per run and well under 1 GB stored |
+| Runner to S3 (shards, select.json, labels uploaded from GitHub's runner) and Lambda reading parquet/ | main | data transfer in free; S3 to Lambda in us-east-2 free | $0 |
+| Lambda responses and S3 reads to the runner (keys, losses, outcomes; shard reads on a resume) | main | $0.09 per GB out after 100 GB a month free | $0: well under 1 GB per run |
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |
-| Lambda Stockfish checks | Z2, Z3 | not yet created; $0: sample sized to the free allowance |
+| Lambda Stockfish checks for signed-in players | Z3 | not yet created; $0: inside the free allowance left after the Z2 samples |
 | S3 storage of the data itself beyond the rows above | Z2 on | under $2 a month |
 | One EC2 host (Kafka, Postgres, monitoring, Go services) with its disk and public IP | Z3 on | not yet created; about $30 a month |
 | Load balancer for the load test | one week in Z4 | not yet created; about $4 |
