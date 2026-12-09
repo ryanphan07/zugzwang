@@ -122,28 +122,26 @@ data "aws_iam_policy_document" "lambda_trust" {
 resource "aws_iam_role" "engine" {
   name                 = "zz-engine"
   path                 = "/zz/"
-  description          = "Zugzwang Stockfish checks on Lambda: reads sampled games, writes labels (D6)."
+  description          = "Zugzwang Stockfish checks on Lambda: reads parsed parts (D6, D63)."
   assume_role_policy   = data.aws_iam_policy_document.lambda_trust.json
   permissions_boundary = local.boundary_arn
 }
 
 data "aws_iam_policy_document" "engine" {
+  # The function reads parsed parts only (D64); the dispatcher writes
+  # engine/ through the workflow role.
   statement {
-    sid       = "ReadSample"
+    sid       = "ReadParts"
     actions   = ["s3:GetObject"]
-    resources = ["${local.data_arn}/engine/input/*"]
+    resources = ["${local.data_arn}/parquet/month=*/*"]
   }
 
-  statement {
-    sid       = "WriteLabels"
-    actions   = ["s3:PutObject"]
-    resources = ["${local.data_arn}/engine/labels/*"]
-  }
-
+  # Terraform creates the log group (14-day retention); the function only
+  # writes to it.
   statement {
     sid       = "Logs"
-    actions   = ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${local.logs_arn}:log-group:/aws/lambda/zz-*"]
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.logs_arn}:log-group:/aws/lambda/zz-engine:*"]
   }
 }
 

@@ -9,6 +9,10 @@ name: Terraform
 # image by the commit that last changed them, and apply pushes that image.
 # The Glue job's script and package are watched too (D52): apply uploads them
 # to s3://zz-glue-*/scripts/, so Glue runs the code on main.
+# The engine image's sources are watched too (D63): the zz-engine function
+# names its image by the commit that last changed them. Apply creates the
+# zz-engine repository first, pushes that image, then applies the function,
+# because Lambda checks the image when the function is created.
 on:
   pull_request:
     paths:
@@ -20,6 +24,7 @@ on:
       - "go.sum"
       - "Dockerfile"
       - ".dockerignore"
+      - "engine/**"
       - "spark/zugzwang/**"
       - "spark/glue_month.py"
   push:
@@ -32,6 +37,7 @@ on:
       - "go.sum"
       - "Dockerfile"
       - ".dockerignore"
+      - "engine/**"
       - "spark/zugzwang/**"
       - "spark/glue_month.py"
 
@@ -46,6 +52,9 @@ env:
   # Paths whose last commit names the parser image (D45). Keep in step with
   # the trigger paths above.
   PARSER_PATHS: cmd internal go.mod go.sum Dockerfile .dockerignore
+  # Paths whose last commit names the engine image (D63): what
+  # engine/Dockerfile copies from the repository root.
+  ENGINE_PATHS: cmd internal go.mod go.sum engine .dockerignore
 
 jobs:
   check:
@@ -84,13 +93,17 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - name: Parser image tag
+      - name: Parser and engine image tags
         working-directory: .
         run: |
-          # shellcheck disable=SC2086 # PARSER_PATHS is a list of paths
+          # shellcheck disable=SC2086 # PARSER_PATHS and ENGINE_PATHS are lists of paths
           tag=$(git log -1 --format=%H -- $PARSER_PATHS)
           : "${tag:?no commit touches the parser paths}"
           echo "TF_VAR_parser_image_tag=$tag" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
+          tag=$(git log -1 --format=%H -- $ENGINE_PATHS)
+          : "${tag:?no commit touches the engine paths}"
+          echo "TF_VAR_engine_image_tag=$tag" >> "$GITHUB_ENV"
       - name: Require bootstrap outputs
         env:
           PLAN_ROLE: ${{ vars.ZZ_PLAN_ROLE_ARN }}
@@ -174,13 +187,17 @@ jobs:
             echo "::error::Set ZZ_APPLY_ROLE_ARN and ZZ_TF_STATE_BUCKET (infra/bootstrap/README.md)."
             exit 1
           fi
-      - name: Parser image tag
+      - name: Parser and engine image tags
         working-directory: .
         run: |
-          # shellcheck disable=SC2086 # PARSER_PATHS is a list of paths
+          # shellcheck disable=SC2086 # PARSER_PATHS and ENGINE_PATHS are lists of paths
           tag=$(git log -1 --format=%H -- $PARSER_PATHS)
           : "${tag:?no commit touches the parser paths}"
           echo "TF_VAR_parser_image_tag=$tag" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
+          tag=$(git log -1 --format=%H -- $ENGINE_PATHS)
+          : "${tag:?no commit touches the engine paths}"
+          echo "TF_VAR_engine_image_tag=$tag" >> "$GITHUB_ENV"
       - id: aws
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
@@ -193,6 +210,38 @@ jobs:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
       - run: terraform init -lockfile=readonly -backend-config="bucket=${{ vars.ZZ_TF_STATE_BUCKET }}"
+      # D63: the function needs its image in ECR when it is created, so the
+      # repository is applied on its own first (a no-op once it exists) and
+      # the engine image is pushed before the full plan.
+      - name: Engine repository first
+        env:
+          ACCOUNT_ID: ${{ steps.aws.outputs.aws-account-id }}
+        run: |
+          : "${ACCOUNT_ID:?account ID missing; refusing to publish an unmasked plan}"
+          terraform plan -no-color -target=aws_ecr_repository.engine -target=aws_ecr_lifecycle_policy.engine -out=ecrplan
+          {
+            echo '### terraform apply, engine repository only (infra/main)'
+            echo '```'
+            terraform show -no-color ecrplan | sed "s/${ACCOUNT_ID}/<account>/g"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          terraform apply -no-color ecrplan
+      # Tags are immutable (D38): an image already pushed for this commit is
+      # kept, never rebuilt.
+      - name: Build and push the engine image
+        working-directory: .
+        run: |
+          repo_uri=$(aws ecr describe-repositories --repository-names zz-engine --query 'repositories[0].repositoryUri' --output text)
+          if aws ecr describe-images --repository-name zz-engine --image-ids imageTag="$TF_VAR_engine_image_tag" >/dev/null 2>&1; then
+            echo "zz-engine:$TF_VAR_engine_image_tag already pushed"
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${repo_uri%%/*}"
+          # Lambda takes a single-platform image manifest, not an OCI index.
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false --load \
+            --build-arg VERSION="$TF_VAR_engine_image_tag" -f engine/Dockerfile -t "$repo_uri:$TF_VAR_engine_image_tag" .
+          docker push "$repo_uri:$TF_VAR_engine_image_tag"
+          docker logout "${repo_uri%%/*}"
       - run: terraform plan -no-color -out=tfplan
       - name: Plan to job summary
         env:

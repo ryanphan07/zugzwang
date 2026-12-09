@@ -3,6 +3,7 @@
 package s3sink
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
 // Store is what the parser needs from S3: keys are relative to the store's prefix.
@@ -139,4 +141,51 @@ func (s *S3) Clear(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// ErrNotFound is Get's error for a key that does not exist.
+var ErrNotFound = errors.New("object not found")
+
+// Get reads prefix+name whole. A missing key gives an error wrapping ErrNotFound.
+func (s *S3) Get(ctx context.Context, name string) ([]byte, error) {
+	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(s.bucket),
+		Key:    aws.String(s.prefix + name),
+	})
+	if err != nil {
+		var nsk *types.NoSuchKey
+		if errors.As(err, &nsk) {
+			return nil, fmt.Errorf("get %s: %w", name, ErrNotFound)
+		}
+		return nil, fmt.Errorf("get %s: %w", name, err)
+	}
+	defer out.Body.Close()
+	var buf bytes.Buffer
+	if out.ContentLength != nil && *out.ContentLength > 0 {
+		buf.Grow(int(*out.ContentLength))
+	}
+	if _, err := buf.ReadFrom(out.Body); err != nil {
+		return nil, fmt.Errorf("get %s: %w", name, err)
+	}
+	return buf.Bytes(), nil
+}
+
+// List returns the names (relative to the store's prefix) of every object
+// under prefix+sub, in key order.
+func (s *S3) List(ctx context.Context, sub string) ([]string, error) {
+	var names []string
+	pages := s3.NewListObjectsV2Paginator(s.client, &s3.ListObjectsV2Input{
+		Bucket: aws.String(s.bucket),
+		Prefix: aws.String(s.prefix + sub),
+	})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", sub, err)
+		}
+		for _, obj := range page.Contents {
+			names = append(names, strings.TrimPrefix(aws.ToString(obj.Key), s.prefix))
+		}
+	}
+	return names, nil
 }

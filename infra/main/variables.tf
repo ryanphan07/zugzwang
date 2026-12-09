@@ -36,3 +36,19 @@ variable "glue_job_enabled" {
   type        = bool
   default     = false
 }
+
+variable "engine_image_tag" {
+  description = "Tag of the zz-engine image the Lambda function runs: the commit SHA that last changed the engine image's sources, computed and pushed by terraform.yml (D63)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.engine_image_tag))
+    error_message = "engine_image_tag must be a full git commit SHA."
+  }
+}
+
+variable "engine_lambda_enabled" {
+  description = "Create the zz-engine Lambda function, its log group and its ECR pull policy (D63). Set false if AWS denies Lambda CreateFunction for this account, as it denied Glue jobs (D57)."
+  type        = bool
+  default     = true
+}

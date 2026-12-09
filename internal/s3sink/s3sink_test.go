@@ -3,6 +3,7 @@ package s3sink
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -122,5 +123,32 @@ func TestPutHonorsCancellation(t *testing.T) {
 	}
 	if len(fake.Keys()) != 0 {
 		t.Errorf("objects written after cancellation: %v", fake.Keys())
+	}
+}
+
+func TestGetAndListUnderThePrefix(t *testing.T) {
+	fake := fakes3.New(t, "bkt")
+	fake.PageSize = 2
+	fake.Seed("engine/month=2026-10/sample/shards/00001.json", []byte("one"))
+	fake.Seed("engine/month=2026-10/sample/shards/00000.json", []byte("zero"))
+	fake.Seed("engine/month=2026-10/sample/select.json", []byte("sel"))
+	fake.Seed("engine/month=2026-10/probe/shards/00000.json", []byte("p"))
+	fake.Seed("engine/month=2026-09/sample/shards/00000.json", []byte("other month"))
+	st := newStore(t, fake, "engine/month=2026-10")
+
+	names, err := st.List(context.Background(), "sample/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"sample/select.json", "sample/shards/00000.json", "sample/shards/00001.json"}
+	if !slices.Equal(names, want) {
+		t.Errorf("List = %v, want %v", names, want)
+	}
+	body, err := st.Get(context.Background(), "sample/shards/00001.json")
+	if err != nil || string(body) != "one" {
+		t.Errorf("Get = %q, %v", body, err)
+	}
+	if _, err := st.Get(context.Background(), "sample/shards/00002.json"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get of a missing key = %v, want ErrNotFound", err)
 	}
 }
