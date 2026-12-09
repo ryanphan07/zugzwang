@@ -12,11 +12,12 @@ import (
 
 // Config holds the settings the CLI needs. Each command validates the ones it uses.
 type Config struct {
-	ContactEmail string // ZZ_CONTACT_EMAIL, sent in the User-Agent
-	DataDir      string // ZZ_DATA_DIR
-	PlayerSalt   string // ZZ_PLAYER_SALT, secret key material for player keys
-	ChessComUser string // ZZ_CHESSCOM_USER, the only Chess.com account read (D10)
-	LichessUser  string // ZZ_LICHESS_USER, the only Lichess account read (D10)
+	ContactEmail  string // ZZ_CONTACT_EMAIL, sent in the User-Agent
+	DataDir       string // ZZ_DATA_DIR
+	PlayerSalt    string // ZZ_PLAYER_SALT, secret key material for player keys
+	ChessComUser  string // ZZ_CHESSCOM_USER, the only Chess.com account read (D10)
+	LichessUser   string // ZZ_LICHESS_USER, the only Lichess account read (D10)
+	StockfishPath string // ZZ_STOCKFISH_PATH, the engine binary the labeler runs (D59)
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -26,11 +27,12 @@ func Load(envFile string) (Config, error) {
 		return Config{}, err
 	}
 	c := Config{
-		ContactEmail: os.Getenv("ZZ_CONTACT_EMAIL"),
-		DataDir:      os.Getenv("ZZ_DATA_DIR"),
-		PlayerSalt:   os.Getenv("ZZ_PLAYER_SALT"),
-		ChessComUser: os.Getenv("ZZ_CHESSCOM_USER"),
-		LichessUser:  os.Getenv("ZZ_LICHESS_USER"),
+		ContactEmail:  os.Getenv("ZZ_CONTACT_EMAIL"),
+		DataDir:       os.Getenv("ZZ_DATA_DIR"),
+		PlayerSalt:    os.Getenv("ZZ_PLAYER_SALT"),
+		ChessComUser:  os.Getenv("ZZ_CHESSCOM_USER"),
+		LichessUser:   os.Getenv("ZZ_LICHESS_USER"),
+		StockfishPath: os.Getenv("ZZ_STOCKFISH_PATH"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"
@@ -50,6 +52,14 @@ func (c Config) RequireContactEmail() error {
 func (c Config) RequirePlayerSalt() error {
 	if c.PlayerSalt == "" || c.PlayerSalt == "change-me" {
 		return errors.New("ZZ_PLAYER_SALT is unset or still the placeholder; set it in .env")
+	}
+	return nil
+}
+
+// RequireStockfishPath rejects a missing engine path.
+func (c Config) RequireStockfishPath() error {
+	if c.StockfishPath == "" {
+		return errors.New("ZZ_STOCKFISH_PATH is unset; set it in .env, or run the labeler with make label (the engine image sets it)")
 	}
 	return nil
 }

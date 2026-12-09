@@ -18,9 +18,9 @@ func unset(t *testing.T, keys ...string) {
 }
 
 func TestLoad(t *testing.T) {
-	unset(t, "ZZ_CONTACT_EMAIL", "ZZ_DATA_DIR", "ZZ_PLAYER_SALT")
+	unset(t, "ZZ_CONTACT_EMAIL", "ZZ_DATA_DIR", "ZZ_PLAYER_SALT", "ZZ_STOCKFISH_PATH")
 	path := filepath.Join(t.TempDir(), "env")
-	body := "# comment\n\nZZ_CONTACT_EMAIL=\"dev@zugzwang.test\"\nexport ZZ_PLAYER_SALT = from-file\nnot a setting\n"
+	body := "# comment\n\nZZ_CONTACT_EMAIL=\"dev@zugzwang.test\"\nexport ZZ_PLAYER_SALT = from-file\nZZ_STOCKFISH_PATH=/usr/local/bin/stockfish\nnot a setting\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{ContactEmail: "dev@zugzwang.test", DataDir: "./data", PlayerSalt: "from-file"}
+	want := Config{ContactEmail: "dev@zugzwang.test", DataDir: "./data", PlayerSalt: "from-file", StockfishPath: "/usr/local/bin/stockfish"}
 	if c != want {
 		t.Errorf("Load() = %+v, want %+v", c, want)
 	}
@@ -62,10 +62,11 @@ func TestRequire(t *testing.T) {
 		name            string
 		c               Config
 		emailOK, saltOK bool
+		stockfishOK     bool
 	}{
-		{"empty", Config{}, false, false},
-		{"placeholders", Config{ContactEmail: "you@example.com", PlayerSalt: "change-me"}, false, false},
-		{"set", Config{ContactEmail: "dev@zugzwang.test", PlayerSalt: "abc123"}, true, true},
+		{"empty", Config{}, false, false, false},
+		{"placeholders", Config{ContactEmail: "you@example.com", PlayerSalt: "change-me"}, false, false, false},
+		{"set", Config{ContactEmail: "dev@zugzwang.test", PlayerSalt: "abc123", StockfishPath: "stockfish"}, true, true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,6 +75,9 @@ func TestRequire(t *testing.T) {
 			}
 			if got := tt.c.RequirePlayerSalt() == nil; got != tt.saltOK {
 				t.Errorf("RequirePlayerSalt ok = %v, want %v", got, tt.saltOK)
+			}
+			if got := tt.c.RequireStockfishPath() == nil; got != tt.stockfishOK {
+				t.Errorf("RequireStockfishPath ok = %v, want %v", got, tt.stockfishOK)
 			}
 		})
 	}

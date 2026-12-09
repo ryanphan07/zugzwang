@@ -25,3 +25,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go streaming parser, zstd, Parquet, ECS Fargate, S3, GitHub Actions dispatch workflow with an approval environment.
 **Measured:** METRICS.md rows dated 2026-12-03: Month parse on ECS 2026-10 full month, Count gate 2026-10 full month, Month parse on ECS 2026-10 failed first attempt.
 **Unverified:** reading the Parquet output from Glue (Z2-S3).
+
+## 2026-12-09 — z2-s04a-engine-labels
+**Built:** A Go labeler runs Stockfish 19 over the last 20 moves before each loss and labels it blunder and/or humiliation by the pre-registered engine rules (D59), writing Parquet labels; packaged in a Docker image with the engine pinned by SHA-256, checked in CI against golden labels.
+**How:** Go (os/exec UCI client, bounded worker pool with one engine process per worker, context cancellation, in-order single writer), corentings/chess for SAN replay, parquet-go, Docker multi-stage build, GitHub Actions, a fake UCI engine via test-binary re-exec for unit tests.
+**Measured:** METRICS.md rows dated 2026-12-09 "Engine labels, Ryan Lichess" and "Engine labels, Ryan Chess.com" (losses labelled, skips, blunder and humiliation counts, positions, wall time, mean and p95 seconds per labelled loss).
+**Unverified:** the CI engine job on GitHub's runner CPU; time per loss on Lambda (S4b).

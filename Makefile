@@ -1,4 +1,4 @@
-.PHONY: lint test check build sample parse my-history reconcile spark-image spark-check spark-local
+.PHONY: lint test check build sample parse my-history reconcile spark-image spark-check spark-local engine-image label engine-check
 
 DAYS ?= 3
 
@@ -55,3 +55,33 @@ spark-local: spark-image
 	$(SPARK_RUN) -v "$(abspath $(IN))":/in:ro -v "$(abspath $(OUT))":/out \
 		-v "$(CURDIR)/spark":/app:ro -w /app -e ZZ_SPARK_DRIVER_MEMORY="$${mem:-4g}" $(SPARK_IMAGE) \
 		sh -c "python -m zugzwang.sessions --in /in --out /out; s=\$$?; chown -R $$(id -u):$$(id -g) /out; exit \$$s"
+
+# Stockfish labeler image (D59, D60). Runs as the host user with data/ mounted
+# read-write and testdata/ read-only at the same relative paths, so IN and OUT
+# are repository paths: OUT under data/, IN under data/ or testdata/.
+ENGINE_IMAGE := zugzwang-engine
+ENGINE_DOCKER := docker run --rm --user "$$(id -u):$$(id -g)" \
+	-v "$(CURDIR)/data":/repo/data -v "$(CURDIR)/testdata":/repo/testdata:ro -w /repo
+ENGINE_RUN := $(ENGINE_DOCKER) $(ENGINE_IMAGE)
+
+engine-image:
+	docker build -q -f engine/Dockerfile -t $(ENGINE_IMAGE) . >/dev/null
+
+# SITE=chesscom|lichess labels only that account's own losses in personal
+# Parquet (both players' rows are stored, D34); the container then reads .env,
+# mounted read-only, for the account name and salt, as go run would.
+label: engine-image
+	@test -n "$(IN)" && test -n "$(OUT)" || { echo "usage: make label IN=<parquet dir> OUT=<dir under data/> [LIMIT=n] [SITE=chesscom|lichess]"; exit 2; }
+	@mkdir -p data
+	$(ENGINE_DOCKER) $(if $(SITE),-v "$(CURDIR)/.env":/repo/.env:ro) $(ENGINE_IMAGE) \
+		label -in "$(IN)" -out "$(OUT)" $(if $(LIMIT),-limit "$(LIMIT)") $(if $(SITE),-site "$(SITE)")
+
+# The real engine on the fixture losses, twice (all workers, then one): the two
+# outputs must be byte-identical and match testdata/golden/engine_labels.json.
+# Each run replaces its OUT's part files (D20). UPDATE=1 rewrites the golden file.
+engine-check: engine-image
+	@mkdir -p data/engine-check
+	$(ENGINE_RUN) label -in testdata/parquet/fixtures -out data/engine-check/a >/dev/null
+	$(ENGINE_RUN) label -in testdata/parquet/fixtures -out data/engine-check/b -workers 1 >/dev/null
+	cmp data/engine-check/a/part-00000.parquet data/engine-check/b/part-00000.parquet
+	ZZ_ENGINE_CHECK_OUT="$(CURDIR)/data/engine-check/a" go test -count=1 -run TestEngineGolden ./internal/labels $(if $(UPDATE),-update)

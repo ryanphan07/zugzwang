@@ -14,7 +14,7 @@ Context is cleared after every session. Anything not written into the repo is lo
 ## Current phase
 Z2 (AWS, the full-month finding and engine checks): in progress (docs/STATUS.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
 Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, nudges); Z4 load tests, launch and write-up.
-Not yet in scope: Kafka, sign-in, nudges, Stockfish, any frontend beyond Go templates (D12).
+Not yet in scope: Kafka, sign-in, nudges, any frontend beyond Go templates (D12). Stockfish is in scope from Z2-S4a (D58).
 
 ## Data and account rules (hard requirements)
 - Population data is Lichess's open database (CC0). Never download a full monthly file in a session: use `make sample` (bounded by days, streamed, stops early) or committed fixtures. Raw downloads live under `data/`, which is git-ignored; never commit anything under it.
@@ -45,6 +45,9 @@ make spark-check     # build the Spark image (Glue 6.1's Spark and Python, D51);
 make spark-local IN=<parquet dir> OUT=<dir>   # sessions job in Docker: OUT/player_games and OUT/summary.json (counts only)
 make my-history [SITE=chesscom|lichess]   # Ryan's two accounts only, into data/personal/<site>/parquet (D33, D34); needs ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT, ZZ_CHESSCOM_USER, ZZ_LICHESS_USER
 make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs Hugging Face; footer and range reads only, 200 MB cap; exits 1 on a mismatch (D35)
+make engine-image    # labeler + pinned Stockfish 19 image, engine/Dockerfile (D59)
+make label IN=<parquet dir> OUT=<dir under data/> [LIMIT=n] [SITE=chesscom|lichess]   # blunder/humiliation labels and OUT/_label_stats.json (D60); SITE keeps that account's own losses (D62)
+make engine-check    # real Stockfish on the fixture losses, twice; byte-identical and equal to testdata/golden/engine_labels.json (UPDATE=1 rewrites)
 go test ./internal/... -update          # rewrite testdata/golden/ and testdata/parquet/fixtures/; every internal test package imports internal/testflag
 ```
 `make sample` and `make parse` read `.env` through `internal/config`; variables already set win.

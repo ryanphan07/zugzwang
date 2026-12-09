@@ -35,7 +35,7 @@ Gate: parser counts match exactly; plan committed before any full-month run. Rya
 1. Terraform foundation: remote state, VPC without NAT, S3, ECR, IAM, GitHub OIDC, budget alarms; plan on PR, apply on merge after approval.
 2. Month parse on AWS (D45): the Go parser on ECS Fargate streams the discovery month from Lichess into Parquet on S3; count gate against Lichess's published total (D47).
 3. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables. Glue jobs are denied for the account; the job is off (D57) and where the month job runs is an open design call. H1, H2 and the secondary breakdowns only; the loss-type family runs once, after step 4 adds the engine types (D54).
-4. Engine checks on Lambda: measure one check's cost, size the sample, run it and Ryan's losses, join labels in Glue.
+4. Engine checks, in two sessions (D58). S4a: the Stockfish loss labeler in Go, its engine image, and seconds per labelled loss measured locally on Ryan's own losses. S4b: Lambda fan-out from that image, the measured cost of one check, the engine sample size D6 asks for, the population sample, and the join of labels in Spark.
 5. Holdout confirmation and a draft findings page.
 Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).
 

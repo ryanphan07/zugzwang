@@ -1,0 +1,10 @@
+# Synthetic answers for internal/labels tests: cp 0 everywhere, except the
+# position before fool's mate's last move, where black (to move) mates in 1.
+id name Fake 1
+position startpos moves f2f3 e7e5 g2g4
+info depth 17 seldepth 2 multipv 1 score mate 1 nodes 511 pv d8h4
+info depth 18 seldepth 2 multipv 1 score mate 1 nodes 541 pv d8h4
+bestmove d8h4
+position *
+info depth 18 seldepth 20 multipv 1 score cp 0 nodes 1000 pv e2e4
+bestmove e2e4

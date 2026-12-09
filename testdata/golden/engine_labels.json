@@ -1,0 +1,98 @@
+[
+  {
+    "game_id": "fxGame01",
+    "color": "black",
+    "blunder": false,
+    "humiliation": false,
+    "max_drop": 0.5522146688143863,
+    "mate_moves": 0,
+    "extra_promotion": false,
+    "positions": 15,
+    "engine": "Stockfish 19",
+    "depth": 18
+  },
+  {
+    "game_id": "fxGame02",
+    "color": "white",
+    "blunder": false,
+    "humiliation": false,
+    "max_drop": 2.0845364874489363,
+    "mate_moves": 0,
+    "extra_promotion": false,
+    "positions": 13,
+    "engine": "Stockfish 19",
+    "depth": 18
+  },
+  {
+    "game_id": "fxGame04",
+    "color": "white",
+    "blunder": false,
+    "humiliation": false,
+    "max_drop": 0.8254903962709434,
+    "mate_moves": 0,
+    "extra_promotion": false,
+    "positions": 11,
+    "engine": "Stockfish 19",
+    "depth": 18
+  },
+  {
+    "game_id": "fxGame05",
+    "color": "black",
+    "blunder": true,
+    "humiliation": false,
+    "max_drop": 52.57517538936253,
+    "mate_moves": 1,
+    "extra_promotion": false,
+    "positions": 6,
+    "engine": "Stockfish 19",
+    "depth": 18
+  },
+  {
+    "game_id": "fxGame06",
+    "color": "black",
+    "blunder": false,
+    "humiliation": false,
+    "max_drop": 1.378531706613046,
+    "mate_moves": 0,
+    "extra_promotion": false,
+    "positions": 2,
+    "engine": "Stockfish 19",
+    "depth": 18
+  },
+  {
+    "game_id": "fxGame10",
+    "color": "white",
+    "blunder": true,
+    "humiliation": false,
+    "max_drop": 44.408315815517135,
+    "mate_moves": 1,
+    "extra_promotion": false,
+    "positions": 4,
+    "engine": "Stockfish 19",
+    "depth": 18
+  },
+  {
+    "game_id": "fxGame11",
+    "color": "black",
+    "blunder": true,
+    "humiliation": false,
+    "max_drop": 30.709416559278868,
+    "mate_moves": 1,
+    "extra_promotion": false,
+    "positions": 4,
+    "engine": "Stockfish 19",
+    "depth": 18
+  },
+  {
+    "game_id": "fxGame12",
+    "color": "black",
+    "blunder": false,
+    "humiliation": true,
+    "max_drop": 24.973611263954346,
+    "mate_moves": 1,
+    "extra_promotion": true,
+    "positions": 8,
+    "engine": "Stockfish 19",
+    "depth": 18
+  }
+]
