@@ -107,6 +107,18 @@ jobs:
           role-session-name: zz-plan-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
           mask-aws-account-id: true
+      # Z2-S4b preflight (D63): read-only Lambda and ECR reads through zz-plan.
+      # Passing reads do not prove CreateFunction works (Glue's reads passed
+      # too, D57); the first apply is the real check. Errors are printed, not
+      # fatal, so the plan still runs.
+      - name: Lambda preflight (read-only)
+        run: |
+          echo "== AccountLimit (lambda get-account-settings)"
+          aws lambda get-account-settings --output json || echo "::warning::lambda get-account-settings failed"
+          echo "== Quotas (service-quotas lambda)"
+          aws service-quotas list-service-quotas --service-code lambda --query 'Quotas[].[QuotaName,Value]' --output text || echo "::warning::service-quotas list failed"
+          echo "== ECR repositories"
+          aws ecr describe-repositories --query 'repositories[].repositoryName' --output text || echo "::warning::ecr describe-repositories failed"
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: ${{ env.TF_VERSION }}
