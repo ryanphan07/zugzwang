@@ -136,6 +136,14 @@ data "aws_iam_policy_document" "engine" {
     resources = ["${local.data_arn}/parquet/month=*/*"]
   }
 
+  # Same account, so the execution role alone may grant the image pull
+  # (Lambda's container image docs); the boundary allows these two actions.
+  statement {
+    sid       = "EnginePull"
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
+    resources = [aws_ecr_repository.engine.arn]
+  }
+
   # Terraform creates the log group (14-day retention); the function only
   # writes to it.
   statement {

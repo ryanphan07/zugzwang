@@ -48,7 +48,7 @@ variable "engine_image_tag" {
 }
 
 variable "engine_lambda_enabled" {
-  description = "Create the zz-engine Lambda function, its log group and its ECR pull policy (D63). Set false if AWS denies Lambda CreateFunction for this account, as it denied Glue jobs (D57)."
+  description = "Create the zz-engine Lambda function and its log group (D63). Set false if AWS denies Lambda CreateFunction for this account, as it denied Glue jobs (D57)."
   type        = bool
   default     = true
 }

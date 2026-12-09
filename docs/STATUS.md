@@ -8,7 +8,7 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4
 
 ## Done this session
 - .github/workflows/terraform.yml: read-only Lambda/ECR preflight in the plan job; ENGINE_PATHS image tag; apply creates the zz-engine repository, pushes the engine image, then runs the full apply (D63).
-- infra/main: lambda.tf (zz-engine function, log group, ECR pull policy; engine_lambda_enabled), ecr.tf (zz-engine), iam.tf (zz-engine reads parquet/month=*/* only), variables.tf, outputs.tf.
+- infra/main: lambda.tf (zz-engine function and log group; engine_lambda_enabled), ecr.tf (zz-engine), iam.tf (zz-engine: parquet/month=*/* reads, image pull, log writes), variables.tf, outputs.tf.
 - internal/enginerun: Handler (ranks, rows, label), Run (two-pass exact select, shards, REPORT billing, resume, breaker, throttle retry), Rank, SampleSize, ShardSize, LambdaInvoker. internal/labels: StartEngine, LabelLoss. internal/s3sink: Get, List (fakes3 GetObject). internal/config: ZZ_DATA_BUCKET.
 - cmd/zugzwang: `lambda`, `engine-run`. .github/workflows/run-engine.yml, .github/scripts/run-engine.sh. engine/Dockerfile comment.
 - docs: D63-D67; analysis-plan.md (Engine sample D65 and size rule D66 replace the placeholder; D67 under Hypotheses); budget.md Z2-S4b; plan.md Z2 step 4; CLAUDE.md Commands; METRICS.md.
@@ -16,7 +16,7 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4
 
 ## Deviations from brief
 - aws-lambda-go v1.54.0 (v1.55 needs Go 1.26) and service/lambda v1.118.3 (v1.119 bumps the SDK core); D63.
-- The plan has two new resources the brief did not list: aws_ecr_lifecycle_policy.engine (keep 3) and aws_ecr_repository_policy.engine (Lambda's pull, so Lambda never edits the policy itself); the zz-engine role's description changes in place.
+- The plan has one new resource the brief did not list, aws_ecr_lifecycle_policy.engine (keep 3); the zz-engine role's description changes in place. A repository pull policy failed the plan job's Access Analyzer lint (no Resource element), so the pull moved to the role (D63).
 - Additions: <mode>/select.json so a rerun does not select again; check never resumes; the workflow refuses 2026-11 and the binary needs -allow-holdout (D23); g charges skipped losses' time to labelled ones (D64).
 - The first `gh pr create` picked up a stale /tmp/zz-pr-body.md from the S4a session; the body was replaced a minute later.
 

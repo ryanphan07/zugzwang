@@ -9,7 +9,8 @@
 # ephemeral storage.
 #
 # Off with engine_lambda_enabled = false, like the Glue job (D57): the ECR
-# repository stays, the function, its log group and the pull policy go.
+# repository stays; the function and its log group go. The function pulls its
+# image through its own role (iam.tf, EnginePull), not a repository policy.
 
 locals {
   engine_function  = "zz-engine"
@@ -50,29 +51,5 @@ resource "aws_lambda_function" "engine" {
     log_group  = aws_cloudwatch_log_group.engine[0].name
   }
 
-  depends_on = [aws_iam_role_policy.engine, aws_ecr_repository_policy.engine]
-}
-
-# Lambda pulls the image with the repository's policy, limited to this
-# function, so it never needs to edit the policy itself.
-data "aws_iam_policy_document" "engine_ecr" {
-  statement {
-    sid     = "LambdaPull"
-    actions = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"]
-    principals {
-      type        = "Service"
-      identifiers = ["lambda.amazonaws.com"]
-    }
-    condition {
-      test     = "StringLike"
-      variable = "aws:sourceArn"
-      values   = ["arn:${local.partition}:lambda:${var.region}:${local.account_id}:function:${local.engine_function}"]
-    }
-  }
-}
-
-resource "aws_ecr_repository_policy" "engine" {
-  count      = var.engine_lambda_enabled ? 1 : 0
-  repository = aws_ecr_repository.engine.name
-  policy     = data.aws_iam_policy_document.engine_ecr.json
+  depends_on = [aws_iam_role_policy.engine]
 }
