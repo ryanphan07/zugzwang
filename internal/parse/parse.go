@@ -121,7 +121,7 @@ func ReaderToDir(ctx context.Context, r io.Reader, outDir string, opts Options) 
 // ToDir parses a PGN stream into Parquet files in outDir, replacing earlier part
 // files only on success (D20, D27).
 func ToDir(ctx context.Context, r io.Reader, outDir string, opts Options) (Stats, error) {
-	out, err := parquetout.New(outDir, opts.RowsPerFile)
+	out, err := parquetout.New[features.Row](outDir, opts.RowsPerFile)
 	if err != nil {
 		return Stats{}, err
 	}
@@ -159,7 +159,7 @@ func ToStore(ctx context.Context, r io.Reader, store s3sink.Store, opts Options)
 		return Stats{}, fmt.Errorf("create part directory: %w", err)
 	}
 	defer os.RemoveAll(tmp)
-	out, err := parquetout.NewStreaming(tmp, opts.RowsPerFile, func(name, temp string) error {
+	out, err := parquetout.NewStreaming[features.Row](tmp, opts.RowsPerFile, func(name, temp string) error {
 		if err := s3sink.PutFile(ctx, store, name, temp); err != nil {
 			return err
 		}

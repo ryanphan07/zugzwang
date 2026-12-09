@@ -22,3 +22,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make spark-check
+  # The real Stockfish in the engine image on the fixture losses (D59): two runs
+  # must be byte-identical and match testdata/golden/engine_labels.json.
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make engine-check

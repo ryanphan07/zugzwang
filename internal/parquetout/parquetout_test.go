@@ -37,7 +37,7 @@ func names(t *testing.T, dir string) []string {
 
 func write(t *testing.T, dir string, perFile int, in []features.Row) {
 	t.Helper()
-	w, err := New(dir, perFile)
+	w, err := New[features.Row](dir, perFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestRollingAndReplacing(t *testing.T) {
 func TestAbortKeepsEarlierOutput(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, 3, rows(4, "earlier1"))
-	w, err := New(dir, 3)
+	w, err := New[features.Row](dir, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func TestStreamingPublishesEachPartAndKeepsDiskBounded(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir, sink := t.TempDir(), t.TempDir()
 			var published []string
-			w, err := NewStreaming(dir, tt.perFile, func(name, temp string) error {
+			w, err := NewStreaming[features.Row](dir, tt.perFile, func(name, temp string) error {
 				if n := len(names(t, dir)); n != 1 {
 					t.Errorf("%d files on disk while publishing %s, want 1", n, name)
 				}
@@ -217,7 +217,7 @@ func TestStreamingPublishesEachPartAndKeepsDiskBounded(t *testing.T) {
 
 func TestStreamingPublishErrorStopsAndCleansUp(t *testing.T) {
 	dir := t.TempDir()
-	w, err := NewStreaming(dir, 2, func(string, string) error { return os.ErrPermission })
+	w, err := NewStreaming[features.Row](dir, 2, func(string, string) error { return os.ErrPermission })
 	if err != nil {
 		t.Fatal(err)
 	}

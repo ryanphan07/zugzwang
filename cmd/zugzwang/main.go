@@ -19,6 +19,7 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/config"
 	"github.com/ryanphan07/zugzwang/internal/features"
 	"github.com/ryanphan07/zugzwang/internal/history"
+	"github.com/ryanphan07/zugzwang/internal/labels"
 	"github.com/ryanphan07/zugzwang/internal/parse"
 	"github.com/ryanphan07/zugzwang/internal/reconcile"
 	"github.com/ryanphan07/zugzwang/internal/s3sink"
@@ -32,7 +33,8 @@ const usage = `usage:
   zugzwang sample -month YYYY-MM [-days n] [-allow-holdout]
   zugzwang parse -in FILE.pgn[.zst]|URL -out DIR|s3://bucket/prefix [-days n] [-workers n] [-max-error-share f]
   zugzwang history [-site chesscom|lichess]
-  zugzwang reconcile -in DIR -month YYYY-MM`
+  zugzwang reconcile -in DIR -month YYYY-MM
+  zugzwang label -in DIR -out DIR [-workers n] [-limit n] [-site chesscom|lichess]`
 
 var errUsage = errors.New(usage)
 
@@ -65,6 +67,8 @@ func run(ctx context.Context, args []string) error {
 		return runHistory(ctx, args[1:])
 	case "reconcile":
 		return runReconcile(ctx, args[1:])
+	case "label":
+		return runLabel(ctx, args[1:])
 	}
 	return errUsage
 }
@@ -274,5 +278,54 @@ func runReconcile(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("reconcile: %w", err)
 	}
+	return nil
+}
+
+// runLabel labels the losses in a parser output directory with Stockfish
+// (D59, D60). It prints counts and durations only, never game IDs.
+func runLabel(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("label", flag.ContinueOnError)
+	in := fs.String("in", "", "the parser's Parquet output directory")
+	out := fs.String("out", "", "output directory for label Parquet files")
+	workers := fs.Int("workers", 0, "engine processes; 0 means GOMAXPROCS")
+	limit := fs.Int("limit", 0, "label only the n most recent losses by utc_start; 0 means all")
+	site := fs.String("site", "", "personal input: label only the configured account's own losses (chesscom or lichess)")
+	if err := fs.Parse(args); err != nil || *in == "" || *out == "" || *workers < 0 || *limit < 0 || fs.NArg() > 0 {
+		return errUsage
+	}
+	cfg, err := config.Load(".env")
+	if err != nil {
+		return err
+	}
+	if err := cfg.RequireStockfishPath(); err != nil {
+		return err
+	}
+	opts := labels.Options{EnginePath: cfg.StockfishPath, Workers: *workers, Limit: *limit}
+	if *site != "" {
+		users := map[string]string{history.SiteChessCom: cfg.ChessComUser, history.SiteLichess: cfg.LichessUser}
+		user, ok := users[*site]
+		if !ok {
+			return errUsage
+		}
+		if user == "" {
+			return fmt.Errorf("the account for -site %s is unset; set ZZ_CHESSCOM_USER or ZZ_LICHESS_USER in .env", *site)
+		}
+		if err := cfg.RequirePlayerSalt(); err != nil {
+			return err
+		}
+		opts.PlayerKey = features.PlayerKey(cfg.PlayerSalt, user) // D17: the name never leaves this process
+	}
+	st, err := labels.Dir(ctx, *in, *out, opts)
+	if err != nil {
+		return fmt.Errorf("label: %w (labelled=%d)", err, st.Labelled)
+	}
+	fmt.Printf("rows_read=%d\nplayer_only=%v\nlosses_read=%d\nlosses_selected=%d\nlabelled=%d\n", st.RowsRead, st.PlayerOnly, st.LossesRead, st.LossesSelected, st.Labelled)
+	for _, r := range []labels.SkipReason{labels.SkipRulesInfraction, labels.SkipUnterminated, labels.SkipNoMoves, labels.SkipIllegalMoves} {
+		fmt.Printf("skipped_%s=%d\n", r, st.Skipped[r])
+	}
+	fmt.Printf("blunders=%d\nhumiliations=%d\npositions_evaluated=%d\nworkers=%d\nengine=%s\ndepth=%d\n",
+		st.Blunders, st.Humiliations, st.Positions, st.Workers, st.Engine, st.Depth)
+	fmt.Printf("mean_s_per_labelled_loss=%.3f\np95_s_per_labelled_loss=%.3f\nwall_time=%s\n",
+		st.MeanSeconds, st.P95Seconds, (time.Duration(st.WallSeconds * float64(time.Second))).Round(time.Millisecond))
 	return nil
 }

@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 
 	"github.com/parquet-go/parquet-go"
-
-	"github.com/ryanphan07/zugzwang/internal/features"
 )
 
 const (
@@ -22,14 +20,15 @@ const (
 	partPattern        = "part-*.parquet"
 )
 
-// Writer is not safe for concurrent use. Call Commit on success and Abort
-// (a no-op after Commit) otherwise.
-type Writer struct {
+// Writer writes rows of type T (the parser's features.Row, the labeler's
+// labels.Row). It is not safe for concurrent use. Call Commit on success and
+// Abort (a no-op after Commit) otherwise.
+type Writer[T any] struct {
 	dir     string
 	perFile int
 	file    *os.File
-	pw      *parquet.GenericWriter[features.Row]
-	batch   []features.Row
+	pw      *parquet.GenericWriter[T]
+	batch   []T
 	inFile  int      // rows already in, or batched for, the open file
 	temps   []string // finished and open temporary files, in order
 	parts   int      // part files started so far
@@ -39,14 +38,14 @@ type Writer struct {
 }
 
 // New creates dir if needed. rowsPerFile <= 0 means DefaultRowsPerFile.
-func New(dir string, rowsPerFile int) (*Writer, error) {
+func New[T any](dir string, rowsPerFile int) (*Writer[T], error) {
 	if rowsPerFile <= 0 {
 		rowsPerFile = DefaultRowsPerFile
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create output directory: %w", err)
 	}
-	return &Writer{dir: dir, perFile: rowsPerFile}, nil
+	return &Writer[T]{dir: dir, perFile: rowsPerFile}, nil
 }
 
 // NewStreaming is New for output that leaves the machine part by part (D45):
@@ -54,8 +53,8 @@ func New(dir string, rowsPerFile int) (*Writer, error) {
 // holds at most one part at a time. Commit publishes the last part; there is
 // no swap, so the caller must clear the destination before the run and mark
 // it complete after Commit.
-func NewStreaming(dir string, rowsPerFile int, publish func(name, tempPath string) error) (*Writer, error) {
-	w, err := New(dir, rowsPerFile)
+func NewStreaming[T any](dir string, rowsPerFile int, publish func(name, tempPath string) error) (*Writer[T], error) {
+	w, err := New[T](dir, rowsPerFile)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +63,7 @@ func NewStreaming(dir string, rowsPerFile int, publish func(name, tempPath strin
 }
 
 // Write adds rows, starting new part files as they fill.
-func (w *Writer) Write(rows []features.Row) error {
+func (w *Writer[T]) Write(rows []T) error {
 	for _, r := range rows {
 		if w.file != nil && w.inFile == w.perFile {
 			if err := w.closeFile(); err != nil {
@@ -90,7 +89,7 @@ func (w *Writer) Write(rows []features.Row) error {
 // Commit finishes the last file, removes earlier part files from the directory
 // and gives this run's files their final names. With no rows it writes one empty
 // file, so the output is still a readable dataset.
-func (w *Writer) Commit() error {
+func (w *Writer[T]) Commit() error {
 	if w.file == nil && w.parts == 0 {
 		if err := w.openFile(); err != nil {
 			return err
@@ -125,7 +124,7 @@ func (w *Writer) Commit() error {
 }
 
 // Abort discards everything this run wrote.
-func (w *Writer) Abort() {
+func (w *Writer[T]) Abort() {
 	if w.file != nil {
 		w.file.Close()
 		w.file = nil
@@ -138,7 +137,7 @@ func (w *Writer) Abort() {
 
 func partName(i int) string { return fmt.Sprintf("part-%05d.parquet", i) }
 
-func (w *Writer) openFile() error {
+func (w *Writer[T]) openFile() error {
 	// The leading dot hides unfinished files from Spark.
 	temp := filepath.Join(w.dir, "."+partName(w.parts)+".tmp")
 	f, err := os.Create(temp)
@@ -148,13 +147,13 @@ func (w *Writer) openFile() error {
 	w.file, w.inFile = f, 0
 	w.temps = append(w.temps, temp)
 	w.parts++
-	w.pw = parquet.NewGenericWriter[features.Row](f,
+	w.pw = parquet.NewGenericWriter[T](f,
 		parquet.Compression(&parquet.Zstd),
 		parquet.MaxRowsPerRowGroup(rowsPerGroup))
 	return nil
 }
 
-func (w *Writer) flush() error {
+func (w *Writer[T]) flush() error {
 	if _, err := w.pw.Write(w.batch); err != nil {
 		return fmt.Errorf("write rows: %w", err)
 	}
@@ -162,7 +161,7 @@ func (w *Writer) flush() error {
 	return nil
 }
 
-func (w *Writer) closeFile() error {
+func (w *Writer[T]) closeFile() error {
 	err := w.flush()
 	err = errors.Join(err, w.pw.Close(), w.file.Close())
 	w.file = nil

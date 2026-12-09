@@ -1,0 +1,17 @@
+# Recorded from Stockfish 19 (official linux x86-64 universal binary), Threads=1 Hash=16, go depth 18,
+# info lines below depth 16 trimmed. Read by internal/uci tests through ucitest.
+id name Stockfish 19
+position startpos moves e2e4
+info depth 16 seldepth 25 multipv 1 score cp -32 nodes 208719 nps 492261 hashfull 69 tbhits 0 time 424 pv c7c5 g1f3 d7d6 d2d4
+info depth 17 seldepth 27 multipv 1 score cp -37 nodes 235847 nps 494438 hashfull 77 tbhits 0 time 477 pv c7c5 g1f3 d7d6 d2d4
+info depth 18 seldepth 24 multipv 1 score cp -32 nodes 282506 nps 493891 hashfull 91 tbhits 0 time 572 pv e7e5 g1f3 b8c6 f1b5
+bestmove e7e5 ponder g1f3
+position startpos moves f2f3 e7e5 g2g4
+info depth 16 seldepth 2 multipv 1 score mate 1 nodes 481 nps 240500 hashfull 0 tbhits 0 time 2 pv d8h4
+info depth 17 seldepth 2 multipv 1 score mate 1 nodes 511 nps 255500 hashfull 0 tbhits 0 time 2 pv d8h4
+info depth 18 seldepth 2 multipv 1 score mate 1 nodes 541 nps 270500 hashfull 0 tbhits 0 time 2 pv d8h4
+bestmove d8h4
+# A crafted answer with no depth-18 line, to test the error path.
+position startpos moves d2d4
+info depth 17 seldepth 20 multipv 1 score cp 20 nodes 1000 pv d7d5
+bestmove d7d5

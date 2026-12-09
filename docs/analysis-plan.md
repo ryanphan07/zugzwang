@@ -65,13 +65,22 @@ The parser's `speed` column keeps D21's four speeds, where bullet includes Ultra
 ## Loss types (D14, D28; a loss can have several)
 | Type | Rule |
 | --- | --- |
-| Blunder | One of the player's moves in the last 20 before the loss cost at least 30 points of win chance (Stockfish, fixed depth). Needs the engine: Z2. |
+| Blunder | One of the player's moves in the last 20 before the loss cost at least 30 points of win chance (Stockfish, fixed depth). Needs the engine: Z2. Computed by the engine rules (D59) below. |
 | Time trouble | Lost on time, or the loser's clock_end_s / clock_start_s is below 0.10 at their last move |
 | Cheeky opening or trap | Lost within 20 moves (plies <= 40), mated within 15 (mated and plies <= 30), or the opponent played an opening on the trap list below. A loss with termination Abandoned never gets this type. |
-| Humiliation | The opponent had a forced mate for at least 10 of their moves before finishing, or promoted to extra queens or underpromoted while already winning. Needs the engine: Z2. |
+| Humiliation | The opponent had a forced mate for at least 10 of their moves before finishing, or promoted to extra queens or underpromoted while already winning. Needs the engine: Z2. Computed by the engine rules (D59) below. |
 | Plain | A loss with none of the types above |
 
 Engine sample size: [engine sample size: fixed by a decisions entry written before the Z2 engine run (D6), from the measured cost of one Stockfish check against Lambda's free allowance; blunder and humiliation are labelled on a random sample of that size]
+
+### Engine rules (D59)
+Fixed before any engine run on population data.
+- Engine: Stockfish 19, the official release binary stockfish-linux-x86-64-universal, pinned by SHA-256 in engine/Dockerfile. UCI options Threads=1, Hash=16. Before each game `ucinewgame`, then `isready`. Fixed depth 18 (`go depth 18`); the score used is the last `info ... depth 18 ... score` line before `bestmove`.
+- Window: the loser's last 20 moves (fewer if they made fewer) and the winner's moves in between and after. Every position is evaluated, from the one before the loser's first window move to the final position. A final position that is checkmate or stalemate is scored without the engine: the mated side 0, stalemate 50.
+- Win chance for the side to move, 0 to 100: cp clamped to [-1000, 1000], W = 50 + 50 x (2 / (1 + exp(-0.00368208 x cp)) - 1) (Lichess's formula). A mate score for the side to move is 100; being mated is 0. The other side's win chance is 100 - W.
+- Blunder: some loser move in the window has W_loser(before) - W_loser(after) >= 30. The largest drop is stored.
+- Humiliation: (a) at 10 or more of the winner's moves in the window, the position before the winner's move has a mate score for the winner; or (b) in the window, the winner promotes to a queen while already having at least one queen, or promotes to a knight, bishop or rook, with W_winner >= 90 in the position before that move.
+- What gets labelled: rows with score 0 only, skipping the exclusions (termination Rules infraction or Unterminated, D28). A loss where the loser made no moves is skipped and counted as no_moves. Labels attach to the loser's row (game_id, color).
 
 ### Trap list (D26)
 Matched on moves_san with + and # removed, as an exact prefix of whole moves. A loss gets the cheeky type from this list only if the opponent is the side that plays the trap; a player who loses with their own trap does not. The list in `spark/zugzwang/traps.py` must equal this table (a test checks).

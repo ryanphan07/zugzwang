@@ -8,6 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
 	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.33
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
+	github.com/corentings/chess/v2 v2.3.3
 	github.com/klauspost/compress v1.19.2
 	github.com/parquet-go/parquet-go v0.25.1
 )
@@ -30,5 +31,6 @@ require (
 	github.com/aws/smithy-go v1.28.11 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/pierrec/lz4/v4 v4.1.21 // indirect
+	golang.org/x/exp v0.0.0-20250128182459-e0ece0dbea4c // indirect
 	golang.org/x/sys v0.21.0 // indirect
 )
