@@ -7,6 +7,7 @@ Z1: S1 [x] (PR #1)  S2 [x] (PR #3)  S3 [x] (PR #5)  plan approved [x]  Chess.com
 Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4a [x] (PR #13)  S4b [built, PR #14; check, probe, sample runs pending]  S5 holdout [ ]
 
 ## Done this session
+- qt-run-engine-trap (2026-12-10): .github/scripts/run-engine.sh EXIT trap no longer fails on the unbound `refresher` (run 48522409953 went red after golden=match); ci.yml gains a shellcheck job.
 - .github/workflows/terraform.yml: read-only Lambda/ECR preflight in the plan job; ENGINE_PATHS image tag; apply creates the zz-engine repository, pushes the engine image, then runs the full apply (D63).
 - infra/main: lambda.tf (zz-engine function and log group; engine_lambda_enabled), ecr.tf (zz-engine), iam.tf (zz-engine: parquet/month=*/* reads, image pull, log writes), variables.tf, outputs.tf.
 - internal/enginerun: Handler (ranks, rows, label), Run (two-pass exact select, shards, REPORT billing, resume, breaker, throttle retry), Rank, SampleSize, ShardSize, LambdaInvoker. internal/labels: StartEngine, LabelLoss. internal/s3sink: Get, List (fakes3 GetObject). internal/config: ZZ_DATA_BUCKET.
@@ -15,6 +16,7 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4
 - Resolved: the labels-rerun open issue (Ryan deleted the directory); Chess.com OAuth status corrected here and in plan.md.
 
 ## Deviations from brief
+- qt-run-engine-trap: CI had no shellcheck step, so one was added. run-month.sh and run-glue.sh set no trap, so unchanged. While reproducing with non-executable stubs, the real `aws s3api list-buckets` ran twice locally (read-only; both failed InvalidAccessKeyId), against the no-aws rule.
 - aws-lambda-go v1.54.0 (v1.55 needs Go 1.26) and service/lambda v1.118.3 (v1.119 bumps the SDK core); D63.
 - The plan has one new resource the brief did not list, aws_ecr_lifecycle_policy.engine (keep 3); the zz-engine role's description changes in place. A repository pull policy failed the plan job's Access Analyzer lint (no Resource element), so the pull moved to the role (D63).
 - Additions: <mode>/select.json so a rerun does not select again; check never resumes; the workflow refuses 2026-11 and the binary needs -allow-holdout (D23); g charges skipped losses' time to labelled ones (D64).
@@ -28,13 +30,11 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4
 
 ## Not verified
 - CreateFunction on this account (the first apply is the real check, D63); the REPORT line on real Lambda and whether Billed Duration includes init for images; part reads within 1,769 MB (the probe's max_memory_used shows it); the OIDC token-file refresh over hours; the buildx flags in the apply job.
-
 ## Open issues and questions
 - Where the Spark month job runs (D57): options A Fargate Spark local, B ECS cluster, C wait for AWS; undecided. Blocked on it: join labels into the month analysis and run the loss-type family (D54, D67).
 - internal/enginerun/dispatch.go invokeOnce: a failed invocation's billing counts in the run but is not stored, so a rerun's month total misses it; the breaker stops up to 8 x 1,555 GB-s below 160,000 (D64).
 - internal/labels/replay.go replayMu: drop only after Go 1.25 and a corentings/chess release that fixes the races (D61). AWS denies Glue CreateJob (case 179661965000557). Graviton waits for the provider (D52). A --days Glue run replaces results/month=M/ (D53).
 - Month parse: no retry or resume (D50), bottleneck unmeasured (D49); a run past 6 hours needs run-month with task_id; cancelling run-month or run-glue does not stop the AWS run. Monthly budget misses a slow burn (D38); /aws-glue/* logs have no retention.
 - internal/parquetout/parquetout.go Commit swap window; internal/parse/parse.go writeStats; duplicate games in one input not removed; internal/history/normalize.go unlisted Chess.com Termination fails; CI spark job has no layer cache; Pyright cannot resolve pyspark or pytest.
-
 ## Suggested next session
 After Ryan's check, probe and sample runs: record the three _engine_stats.json in METRICS.md; then the Spark platform decision (D57) and the labels join.

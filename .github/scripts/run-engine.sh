@@ -39,7 +39,7 @@ write_token() {
 }
 
 run() {
-  local bucket refresher
+  local bucket
   bucket=$(aws s3api list-buckets --query "Buckets[?starts_with(Name, 'zz-data-')].Name" --output text)
   if [[ -z $bucket || $bucket == *$'\t'* ]]; then
     echo "::error::could not find exactly one zz-data-* bucket; has terraform.yml applied?"
@@ -51,6 +51,7 @@ run() {
   umask 077
   write_token
   (while sleep 240; do write_token || echo "::warning::OIDC token refresh failed"; done) &
+  # refresher is global: the EXIT trap runs after run() has returned.
   refresher=$!
   trap 'kill "$refresher" 2>/dev/null || true; rm -f "$TOKEN_FILE"' EXIT
 
