@@ -71,7 +71,16 @@ The parser's `speed` column keeps D21's four speeds, where bullet includes Ultra
 | Humiliation | The opponent had a forced mate for at least 10 of their moves before finishing, or promoted to extra queens or underpromoted while already winning. Needs the engine: Z2. Computed by the engine rules (D59) below. |
 | Plain | A loss with none of the types above |
 
-Engine sample size: [engine sample size: fixed by a decisions entry written before the Z2 engine run (D6), from the measured cost of one Stockfish check against Lambda's free allowance; blunder and humiliation are labelled on a random sample of that size]
+### Engine sample (D65)
+Fixed before any population label exists. Blunder and humiliation are labelled on a random sample of the month's losses:
+- Eligible: rows of the month with score 0, minus the exclusions above (termination Rules infraction or Unterminated, counted). Losses where the loser made no moves, or whose moves do not replay, stay eligible and are skipped and counted when labelled (no_moves, illegal_moves).
+- Rank r = the first 8 bytes, read as a big-endian unsigned integer, of SHA-256("zz-engine-v1:" + game_id + ":" + color).
+- Sample: the N eligible losses with the smallest r, ties broken by game_id, then color (a uniform random sample of exactly N, reproducible).
+- Probe: the 200 eligible losses with the largest r. It measures time only; its labels are never recorded or used, and it is disjoint from any sample.
+- The holdout month uses the same salt, rule and N.
+
+### Engine sample size (D66)
+N = floor((150,000 - S) / (1.25 x g)), rounded down to a multiple of 100, where g is the mean billed GB-seconds per labelled loss and S the billed GB-seconds of the select phase, both measured by the discovery-month (2026-10) probe on Lambda. 150,000 GB-s is 37.5% of Lambda's monthly free allowance, so the discovery and holdout samples fit in one calendar month; 1.25 is margin for variance and cold starts. If the rule gives 0, no sample is labelled. N is recorded with its inputs when the sample runs. The engine loss types are expected to be underpowered against the 0.01 effect floor at this N; they are reported with their intervals whatever they show, and the engine rules below and the floor do not change because of it.
 
 ### Engine rules (D59)
 Fixed before any engine run on population data.
@@ -103,6 +112,7 @@ Matched on moves_san with + and # removed, as an exact prefix of whole moves. A 
 - **H1 (primary):** after 2 or more consecutive losses in a session, the next game's residual is below the player's baseline. A treated game is bullet or blitz with a loss streak of at least 2.
 - **H2 (primary):** after a loss followed by a requeue under 10 seconds, the next game's residual is below the player's baseline. A treated game is bullet or blitz, its previous game in the session was a loss, its requeue gap is under 10 s, and it does not overlap.
 - **Loss-type family (secondary, pre-registered):** for each of the four loss types, the mean deviation of games that follow a loss of that type minus the mean deviation of games that follow a plain loss. An evaluated game is bullet or blitz and its previous game in the session was a loss (at any speed). Four comparisons. The family is run in full once blunder and humiliation exist (Z2); before that only time trouble and cheeky are computable, and "plain" means neither of them.
+- **Loss-type family under the engine sample (D67):** all four comparisons use evaluated games whose previous game is a loss in the engine sample (D65). Plain is a sampled loss with none of the four types; one plain group serves the whole family. Holm over the 4 tests as below.
 
 ## Statistics (D25, D30)
 - **Primary statistic** for H1 and H2: the mean deviation over treated games, pooled over bullet and blitz. The primary family has exactly 2 tests.

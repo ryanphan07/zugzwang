@@ -1,5 +1,5 @@
 // Package fakes3 is an in-memory S3 for tests: path-style PutObject,
-// ListObjectsV2 (paged) and DeleteObject on one bucket. It never reaches AWS.
+// GetObject, ListObjectsV2 (paged) and DeleteObject on one bucket. It never reaches AWS.
 package fakes3
 
 import (
@@ -97,6 +97,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.puts = append(s.puts, key)
 		s.mu.Unlock()
 		w.Header().Set("ETag", `"fake"`)
+	case r.Method == http.MethodGet && key != "":
+		body, ok := s.Object(key)
+		if !ok {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message></Error>`)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+		_, _ = w.Write(body)
 	case r.Method == http.MethodDelete && key != "":
 		s.mu.Lock()
 		delete(s.objects, key)

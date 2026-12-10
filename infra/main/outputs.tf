@@ -32,6 +32,14 @@ output "engine_role_name" {
   value = aws_iam_role.engine.name
 }
 
+output "engine_repository" {
+  value = aws_ecr_repository.engine.name
+}
+
+output "engine_function_name" {
+  value = one(aws_lambda_function.engine[*].function_name)
+}
+
 output "ecs_cluster" {
   value = aws_ecs_cluster.zz.name
 }

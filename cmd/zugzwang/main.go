@@ -14,9 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/klauspost/compress/zstd"
+	"github.com/parquet-go/parquet-go"
 
 	"github.com/ryanphan07/zugzwang/internal/config"
+	"github.com/ryanphan07/zugzwang/internal/enginerun"
 	"github.com/ryanphan07/zugzwang/internal/features"
 	"github.com/ryanphan07/zugzwang/internal/history"
 	"github.com/ryanphan07/zugzwang/internal/labels"
@@ -34,7 +37,9 @@ const usage = `usage:
   zugzwang parse -in FILE.pgn[.zst]|URL -out DIR|s3://bucket/prefix [-days n] [-workers n] [-max-error-share f]
   zugzwang history [-site chesscom|lichess]
   zugzwang reconcile -in DIR -month YYYY-MM
-  zugzwang label -in DIR -out DIR [-workers n] [-limit n] [-site chesscom|lichess]`
+  zugzwang label -in DIR -out DIR [-workers n] [-limit n] [-site chesscom|lichess]
+  zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket zz-data-... [-concurrency n]
+  zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
 
 var errUsage = errors.New(usage)
 
@@ -69,6 +74,10 @@ func run(ctx context.Context, args []string) error {
 		return runReconcile(ctx, args[1:])
 	case "label":
 		return runLabel(ctx, args[1:])
+	case "engine-run":
+		return runEngineRun(ctx, args[1:])
+	case "lambda":
+		return runLambda(ctx)
 	}
 	return errUsage
 }
@@ -327,5 +336,108 @@ func runLabel(ctx context.Context, args []string) error {
 		st.Blunders, st.Humiliations, st.Positions, st.Workers, st.Engine, st.Depth)
 	fmt.Printf("mean_s_per_labelled_loss=%.3f\np95_s_per_labelled_loss=%.3f\nwall_time=%s\n",
 		st.MeanSeconds, st.P95Seconds, (time.Duration(st.WallSeconds * float64(time.Second))).Round(time.Millisecond))
+	return nil
+}
+
+// runLambda serves the zz-engine function (D63): lambda.Start never returns.
+// The handler reads parsed parts from ZZ_DATA_BUCKET and runs the image's
+// Stockfish at ZZ_STOCKFISH_PATH.
+func runLambda(ctx context.Context) error {
+	cfg, err := config.Load(".env")
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(cfg.RequireStockfishPath(), cfg.RequireDataBucket()); err != nil {
+		return err
+	}
+	parts, err := s3sink.New(ctx, "s3://"+cfg.DataBucket+"/parquet", s3sink.Options{})
+	if err != nil {
+		return err
+	}
+	h := &enginerun.Handler{Parts: parts, EnginePath: cfg.StockfishPath}
+	defer h.Close()
+	lambda.StartWithOptions(h.Handle, lambda.WithContext(ctx))
+	return nil
+}
+
+// runEngineRun dispatches one mode to the zz-engine function from the GitHub
+// runner (D64). It prints counts, seconds, GB-s and hashes only; the last
+// line is the one the planning chat reads.
+func runEngineRun(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("engine-run", flag.ContinueOnError)
+	mode := fs.String("mode", "", "check, probe or sample")
+	month := fs.String("month", "", "month of the parsed parts, YYYY-MM")
+	bucket := fs.String("bucket", "", "the zz-data-* bucket")
+	concurrency := fs.Int("concurrency", enginerun.DefaultConcurrency, "invocations in flight")
+	fixtures := fs.String("fixtures", "testdata/parquet/fixtures", "check: the parser's fixture Parquet directory")
+	golden := fs.String("golden", "testdata/golden/engine_labels.json", "check: the golden labels")
+	allowHoldout := fs.Bool("allow-holdout", false, "allow the holdout month "+enginerun.HoldoutMonth+" (Z2-S5 only, D23)")
+	if err := fs.Parse(args); err != nil || *mode == "" || *month == "" || *bucket == "" || *concurrency < 1 || fs.NArg() > 0 {
+		return errUsage
+	}
+	opts := enginerun.Options{
+		Mode: enginerun.Mode(*mode), Month: *month, Concurrency: *concurrency,
+		AllowHoldout: *allowHoldout, Log: os.Stdout,
+	}
+	var err error
+	if opts.Invoker, err = enginerun.NewLambdaInvoker(ctx, "", enginerun.FunctionName); err != nil {
+		return err
+	}
+	base := "s3://" + *bucket
+	if opts.Engine, err = s3sink.New(ctx, base+"/engine/month="+*month, s3sink.Options{}); err != nil {
+		return err
+	}
+	if opts.Mode == enginerun.ModeCheck {
+		if opts.Fixtures, err = parquet.ReadFile[features.Row](*fixtures + "/part-00000.parquet"); err != nil {
+			return fmt.Errorf("read fixtures: %w", err)
+		}
+		if opts.Golden, err = os.ReadFile(*golden); err != nil {
+			return err
+		}
+	} else {
+		if opts.Parts, err = s3sink.New(ctx, base+"/parquet/month="+*month, s3sink.Options{}); err != nil {
+			return err
+		}
+		if opts.Labels, err = s3sink.New(ctx, base+"/engine/month="+*month+"/labels", s3sink.Options{}); err != nil {
+			return err
+		}
+	}
+
+	st, err := enginerun.Run(ctx, opts)
+	fmt.Printf("rows_read=%d\nlosses_read=%d\neligible_losses=%d\nselected=%d\nlabelled=%d\n", st.RowsRead, st.LossesRead, st.EligibleLosses, st.Selected, st.Labelled)
+	for _, r := range []labels.SkipReason{labels.SkipRulesInfraction, labels.SkipUnterminated} {
+		fmt.Printf("excluded_%s=%d\n", r, st.Excluded[r])
+	}
+	for _, r := range []labels.SkipReason{labels.SkipNoMoves, labels.SkipIllegalMoves} {
+		fmt.Printf("skipped_%s=%d\n", r, st.Skipped[r])
+	}
+	fmt.Printf("shards=%d\nshards_resumed=%d\nshard_size_k=%d\nselect_invocations=%d\nlabel_invocations=%d\ncold_starts=%d\n",
+		st.Shards, st.ShardsResumed, st.ShardSize, st.SelectInvocations, st.LabelInvocations, st.ColdStarts)
+	fmt.Printf("select_billed_gb_s=%.1f\nlabel_billed_gb_s=%.1f\nmonth_billed_gb_s_recorded=%.1f\nmax_memory_used_mb=%d\n",
+		st.SelectGBs, st.LabelGBs, st.MonthGBs, st.MaxMemUsedMB)
+	fmt.Printf("mean_s_per_labelled_loss=%.3f\np95_s=%.3f\np99_s=%.3f\nmean_gb_s_per_labelled_loss=%.3f\nengine=%s\ndepth=%d\nconcurrency=%d\n",
+		st.MeanSeconds, st.P95Seconds, st.P99Seconds, st.MeanGBs, st.Engine, st.Depth, st.Concurrency)
+	if in := st.Sample; in != nil {
+		fmt.Printf("n_sample=%d (S=%.1f GB-s, g=%.3f GB-s, p99=%.3f s, k=%d, budget=%.0f, margin=%.2f)\n",
+			in.N, in.SelectGBs, in.PerLossGBs, in.P99Seconds, in.ShardSize, in.BudgetGBs, in.Margin)
+	}
+	if st.LabelsSHA256 != "" {
+		fmt.Printf("labels_parquet_sha256=%s\n", st.LabelsSHA256)
+	}
+	if err != nil {
+		return fmt.Errorf("engine-run: %w (labelled=%d, shards kept for a rerun)", err, st.Labelled)
+	}
+	line := fmt.Sprintf("engine-run mode=%s month=%s labelled=%d skipped=%d billed_gb_s=%.1f mean_s=%.3f p95_s=%.3f",
+		st.Mode, st.Month, st.Labelled, st.SkippedTotal(), st.TotalGBs(), st.MeanSeconds, st.P95Seconds)
+	switch opts.Mode {
+	case enginerun.ModeCheck:
+		line += " golden=" + st.Golden
+	case enginerun.ModeProbe:
+		line += fmt.Sprintf(" n_sample=%d", st.Sample.N)
+	}
+	fmt.Println(line)
+	if st.Golden == "MISMATCH" {
+		return errors.New("engine-run: the Lambda labels differ from testdata/golden/engine_labels.json")
+	}
 	return nil
 }

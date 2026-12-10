@@ -43,3 +43,50 @@ resource "aws_ecr_lifecycle_policy" "parser" {
     ]
   })
 }
+
+# Registry for the engine image (D63): the labeler and the pinned Stockfish,
+# run by the zz-engine Lambda function. Tagged with the commit that last
+# changed the image's sources; terraform.yml's apply job creates this
+# repository first, pushes the image, then creates or updates the function.
+resource "aws_ecr_repository" "engine" {
+  name                 = "zz-engine"
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+}
+
+# Keep the last 3 images; drop untagged layers after a day.
+resource "aws_ecr_lifecycle_policy" "engine" {
+  repository = aws_ecr_repository.engine.name
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Expire untagged images after 1 day"
+        selection = {
+          tagStatus   = "untagged"
+          countType   = "sinceImagePushed"
+          countUnit   = "days"
+          countNumber = 1
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "Keep the last 3 images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 3
+        }
+        action = { type = "expire" }
+      },
+    ]
+  })
+}

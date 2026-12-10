@@ -13,7 +13,7 @@ The full planning doc lives in Ryan's job-search plan (Project 3: Zugzwang tab).
 | Part | Lichess | Chess.com |
 | --- | --- | --- |
 | Population research | Monthly CC0 PGN files from database.lichess.org; Hugging Face Parquet copy as a count cross-check | None (no bulk database) |
-| Personal history | After sign-in (OAuth with PKCE) | Public monthly archives; other players need Chess.com OAuth sign-in (application pending) |
+| Personal history | After sign-in (OAuth with PKCE) | Public monthly archives; other players need Chess.com OAuth sign-in (application denied 2026-12-05; Z3 needs a fallback design call) |
 | Live nudges | Per-player event stream | Only if the Z3 delay test passes (D11) |
 
 Ryan's accounts (the only real accounts a session may read): Chess.com `idkanamechess`, Lichess `BobbyFisher12`.
@@ -35,7 +35,7 @@ Gate: parser counts match exactly; plan committed before any full-month run. Rya
 1. Terraform foundation: remote state, VPC without NAT, S3, ECR, IAM, GitHub OIDC, budget alarms; plan on PR, apply on merge after approval.
 2. Month parse on AWS (D45): the Go parser on ECS Fargate streams the discovery month from Lichess into Parquet on S3; count gate against Lichess's published total (D47).
 3. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables. Glue jobs are denied for the account; the job is off (D57) and where the month job runs is an open design call. H1, H2 and the secondary breakdowns only; the loss-type family runs once, after step 4 adds the engine types (D54).
-4. Engine checks, in two sessions (D58). S4a: the Stockfish loss labeler in Go, its engine image, and seconds per labelled loss measured locally on Ryan's own losses. S4b: Lambda fan-out from that image, the measured cost of one check, the engine sample size D6 asks for, the population sample, and the join of labels in Spark.
+4. Engine checks, in two sessions (D58). S4a: the Stockfish loss labeler in Go, its engine image, and seconds per labelled loss measured locally on Ryan's own losses. S4b: the same image on Lambda with a Go dispatcher on the GitHub runner (D63, D64), a probe that measures billed GB-s per labelled loss on Lambda itself, the pre-registered sampling and sample-size rules (D65-D67), and the 2026-10 population sample. Joining labels into the month analysis and running the loss-type family move to the session after the Spark platform decision (D57).
 5. Holdout confirmation and a draft findings page.
 Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).
 

@@ -18,6 +18,7 @@ type Config struct {
 	ChessComUser  string // ZZ_CHESSCOM_USER, the only Chess.com account read (D10)
 	LichessUser   string // ZZ_LICHESS_USER, the only Lichess account read (D10)
 	StockfishPath string // ZZ_STOCKFISH_PATH, the engine binary the labeler runs (D59)
+	DataBucket    string // ZZ_DATA_BUCKET, the zz-data-* bucket the Lambda handler reads parts from (D63)
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -33,6 +34,7 @@ func Load(envFile string) (Config, error) {
 		ChessComUser:  os.Getenv("ZZ_CHESSCOM_USER"),
 		LichessUser:   os.Getenv("ZZ_LICHESS_USER"),
 		StockfishPath: os.Getenv("ZZ_STOCKFISH_PATH"),
+		DataBucket:    os.Getenv("ZZ_DATA_BUCKET"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"
@@ -52,6 +54,14 @@ func (c Config) RequireContactEmail() error {
 func (c Config) RequirePlayerSalt() error {
 	if c.PlayerSalt == "" || c.PlayerSalt == "change-me" {
 		return errors.New("ZZ_PLAYER_SALT is unset or still the placeholder; set it in .env")
+	}
+	return nil
+}
+
+// RequireDataBucket rejects a missing bucket name (set by Terraform on the Lambda function).
+func (c Config) RequireDataBucket() error {
+	if c.DataBucket == "" {
+		return errors.New("ZZ_DATA_BUCKET is unset; Terraform sets it on the zz-engine function")
 	}
 	return nil
 }

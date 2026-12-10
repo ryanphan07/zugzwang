@@ -1,0 +1,81 @@
+name: Run engine
+
+# D64. Runs `zugzwang engine-run` on this runner: it fans the Stockfish
+# labeler out to the zz-engine Lambda function (D63), measures billed GB-s
+# from each invocation's REPORT line, keeps every finished shard in
+# s3://zz-data-*/engine/month=<MONTH>/<mode>/shards/ and stops before the
+# month's recorded total could pass 160,000 GB-s. A run past GitHub's 6-hour
+# limit resumes when dispatched again with the same inputs. The job runs in
+# the aws-apply environment, so every run waits for Ryan's approval, and
+# assumes zz-apply. It builds and applies nothing on AWS.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check (fixtures vs golden labels), probe (timing, 200 losses) or sample (N from the probe, D66)"
+        required: true
+        type: choice
+        options: [check, probe, sample]
+      month:
+        description: "Parsed month, YYYY-MM. The holdout month 2026-11 is refused (D23)."
+        required: true
+        type: string
+        default: "2026-10"
+      concurrency:
+        description: "Invocations in flight; blank means 8 (unreserved concurrency must be at least this + 2)."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-engine
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: aws-apply
+    # Under GitHub's 6-hour limit for hosted runners, so the job ends cleanly
+    # and the next dispatch resumes from the shards in S3.
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        env:
+          MODE: ${{ inputs.mode }}
+          MONTH: ${{ inputs.month }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+        run: bash .github/scripts/run-engine.sh check
+      - name: Require bootstrap outputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: |
+          if [ -z "$APPLY_ROLE" ]; then
+            echo "::error::Set ZZ_APPLY_ROLE_ARN (infra/bootstrap/README.md)."
+            exit 1
+          fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          role-session-name: zz-run-engine-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Dispatch to Lambda
+        env:
+          MODE: ${{ inputs.mode }}
+          MONTH: ${{ inputs.month }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-engine.sh run

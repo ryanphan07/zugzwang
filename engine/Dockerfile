@@ -1,6 +1,9 @@
 # Engine image: the labeler (`zugzwang label`) and a pinned Stockfish (D59).
 # make engine-image, make label and make engine-check build it from the
-# repository root; Z2-S4b turns it into the Lambda image.
+# repository root. The same image is the zz-engine Lambda function (D63):
+# Terraform's image_config runs `zugzwang lambda` in place of the default
+# command. Lambda runs it as its own least-privileged user, so every file
+# here is world-readable and the binaries world-executable.
 FROM golang:1.24-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./

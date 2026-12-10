@@ -364,3 +364,25 @@ func writeStats(outDir string, st Stats) error {
 	}
 	return os.Rename(temp, filepath.Join(outDir, StatsFile))
 }
+
+// StartEngine starts an engine with D59's options (Threads=1, Hash=16). The
+// Lambda handler keeps one for the container's life (D63); cancelling ctx
+// kills the process.
+func StartEngine(ctx context.Context, path string) (*uci.Engine, error) {
+	return uci.Start(ctx, path, engineOptions)
+}
+
+// Outcome is one loss's label, or the reason it has none.
+type Outcome struct {
+	Row       *Row
+	Skip      SkipReason
+	Positions int
+	Seconds   float64 // engine time for this loss
+}
+
+// LabelLoss labels one loss exactly as Dir does (labelOne). An error means
+// the engine failed and must not be reused.
+func LabelLoss(ctx context.Context, eng *uci.Engine, loss features.Row) (Outcome, error) {
+	res := labelOne(ctx, eng, loss)
+	return Outcome{Row: res.row, Skip: res.skip, Positions: res.positions, Seconds: res.seconds}, res.err
+}

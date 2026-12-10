@@ -18,7 +18,7 @@ func unset(t *testing.T, keys ...string) {
 }
 
 func TestLoad(t *testing.T) {
-	unset(t, "ZZ_CONTACT_EMAIL", "ZZ_DATA_DIR", "ZZ_PLAYER_SALT", "ZZ_STOCKFISH_PATH")
+	unset(t, "ZZ_CONTACT_EMAIL", "ZZ_DATA_DIR", "ZZ_PLAYER_SALT", "ZZ_STOCKFISH_PATH", "ZZ_DATA_BUCKET")
 	path := filepath.Join(t.TempDir(), "env")
 	body := "# comment\n\nZZ_CONTACT_EMAIL=\"dev@zugzwang.test\"\nexport ZZ_PLAYER_SALT = from-file\nZZ_STOCKFISH_PATH=/usr/local/bin/stockfish\nnot a setting\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -80,5 +80,14 @@ func TestRequire(t *testing.T) {
 				t.Errorf("RequireStockfishPath ok = %v, want %v", got, tt.stockfishOK)
 			}
 		})
+	}
+}
+
+func TestRequireDataBucket(t *testing.T) {
+	if (Config{}).RequireDataBucket() == nil {
+		t.Error("an empty ZZ_DATA_BUCKET passed")
+	}
+	if err := (Config{DataBucket: "zz-data-abc"}).RequireDataBucket(); err != nil {
+		t.Error(err)
 	}
 }
