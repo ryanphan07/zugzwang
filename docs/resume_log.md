@@ -31,3 +31,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go (os/exec UCI client, bounded worker pool with one engine process per worker, context cancellation, in-order single writer), corentings/chess for SAN replay, parquet-go, Docker multi-stage build, GitHub Actions, a fake UCI engine via test-binary re-exec for unit tests.
 **Measured:** METRICS.md rows dated 2026-12-09 "Engine labels, Ryan Lichess" and "Engine labels, Ryan Chess.com" (losses labelled, skips, blunder and humiliation counts, positions, wall time, mean and p95 seconds per labelled loss).
 **Unverified:** the CI engine job on GitHub's runner CPU; time per loss on Lambda (S4b).
+
+## 2026-12-10 — qt-engine-ca-certs
+**Built:** The engine container image now includes CA certificates, which the Go AWS SDK needs to verify S3 over TLS from Lambda.
+**How:** Docker multi-stage build, apt-get in the final debian:bookworm-slim stage; golden engine-label check.
+**Measured:** METRICS.md rows dated 2026-12-10: Engine image with ca-certificates, uncompressed size and compressed size.
+**Unverified:** an S3 read from the zz-engine function (the probe run after merge and apply).
