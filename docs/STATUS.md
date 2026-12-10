@@ -24,7 +24,7 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4
 - `make check`: exit 0; lint pass; go test -race: 281 tests and subtests passed, 0 failed (go test -json); spark-check: ruff pass, pytest 46 passed. `go test -race -count=3 ./internal/enginerun`: pass.
 - `make engine-check`: pass. `terraform fmt` and `validate` (infra/main): pass.
 - Preflight, plan job run 48303395699: no "is denied access"; ConcurrentExecutions 10, UnreservedConcurrentExecutions 10, quota "Concurrent executions" 10.0 (no function-memory quota listed); ECR: zz-parser only. Default concurrency stays 8 (8 + 2 = 10). METRICS.md rows dated 2026-12-09.
-- CI on PR #14: see the PR's checks (go, spark, engine, terraform check and plan).
+- CI on PR #14 (run 48485171686 and its CI run): go, spark, engine, terraform check and plan pass. Plan: 5 to add (ECR zz-engine and its lifecycle policy, log group, function), 2 in place (zz-engine role and policy), zz-parse task definition replaced (new parser image tag, D45). The first plan failed the IAM lint (fixed, D63).
 
 ## Not verified
 - CreateFunction on this account (the first apply is the real check, D63); the REPORT line on real Lambda and whether Billed Duration includes init for images; part reads within 1,769 MB (the probe's max_memory_used shows it); the OIDC token-file refresh over hours; the buildx flags in the apply job.
