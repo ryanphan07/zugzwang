@@ -28,9 +28,11 @@ RUN tar -xzf /tmp/stockfish.tar.gz -C /tmp stockfish/stockfish-linux-x86-64-univ
     && echo "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19  /tmp/stockfish/stockfish-linux-x86-64-universal" \
     | sha256sum -c -
 
-# glibc (Stockfish links libc and libm), the two binaries, Stockfish's GPLv3
+# glibc (Stockfish links libc and libm), CA certificates (the Go AWS SDK needs
+# them for the S3 reads on Lambda, D63), the two binaries, Stockfish's GPLv3
 # licence, and a non-root user.
 FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=stockfish /tmp/stockfish/stockfish-linux-x86-64-universal /usr/local/bin/stockfish
 COPY --from=stockfish /tmp/stockfish/Copying.txt /usr/share/doc/stockfish/Copying.txt
 COPY --from=build /out/zugzwang /usr/local/bin/zugzwang
