@@ -1,40 +1,38 @@
 # Status
-Last session: 2026-12-10, qt-engine-ca-certs (PR #16); before it Z2-S4b engine on Lambda (PR #14)
+Last session: 2026-12-10, Z2-S3b Spark month job on Fargate (z2-s03b-spark-fargate, PR #18)
 ## Phase & state
-Z2 in progress. The Lambda fan-out, the sampling rules (D65-D67) and run-engine are built and tested against fakes; nothing has run on Lambda yet (apply and three dispatches are Ryan's, after merge).
+Z2 in progress. The month Spark job now has a platform: Spark local mode on one Fargate task, zz-spark (D68-D70). It is built and tested locally; the apply, a 1-day smoke run and the full 2026-10 run are Ryan's, after merge.
 Z1: S1 [x] (PR #1)  S2 [x] (PR #3)  S3 [x] (PR #5)  plan approved [x]  Chess.com OAuth: denied 2026-12-05; Z3 needs a fallback design call
-Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [blocked: Glue jobs denied, D57]  S4a [x] (PR #13)  S4b [built, PR #14; check, probe, sample runs pending]  S5 holdout [ ]
+Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [built, PR #18; apply and runs pending]  S4a [x] (PR #13)  S4b [built, PR #14; runs: see PR #17]  S5 holdout [ ]
 
 ## Done this session
-- qt-engine-ca-certs (2026-12-10): engine/Dockerfile final stage installs ca-certificates; the first Lambda probe (run 48538396549) failed in select on S3's TLS certificate. `make check` and `make engine-check` pass; bundle present in the built image; METRICS.md size rows.
-- qt-run-engine-trap (2026-12-10): .github/scripts/run-engine.sh EXIT trap no longer fails on the unbound `refresher` (run 48522409953 went red after golden=match); ci.yml gains a shellcheck job.
-- .github/workflows/terraform.yml: read-only Lambda/ECR preflight in the plan job; ENGINE_PATHS image tag; apply creates the zz-engine repository, pushes the engine image, then runs the full apply (D63).
-- infra/main: lambda.tf (zz-engine function and log group; engine_lambda_enabled), ecr.tf (zz-engine), iam.tf (zz-engine: parquet/month=*/* reads, image pull, log writes), variables.tf, outputs.tf.
-- internal/enginerun: Handler (ranks, rows, label), Run (two-pass exact select, shards, REPORT billing, resume, breaker, throttle retry), Rank, SampleSize, ShardSize, LambdaInvoker. internal/labels: StartEngine, LabelLoss. internal/s3sink: Get, List (fakes3 GetObject). internal/config: ZZ_DATA_BUCKET.
-- cmd/zugzwang: `lambda`, `engine-run`. .github/workflows/run-engine.yml, .github/scripts/run-engine.sh. engine/Dockerfile comment.
-- docs: D63-D67; analysis-plan.md (Engine sample D65 and size rule D66 replace the placeholder; D67 under Hypotheses); budget.md Z2-S4b; plan.md Z2 step 4; CLAUDE.md Commands; METRICS.md.
+- spark/zugzwang/task.py: Fargate entry point. Fixed settings (local[4], 24g, 64 shuffle partitions, /scratch for spill and S3A buffers, s3a region and container credentials), refuses s3://, then month.main. sessions.session takes conf.
+- spark/Dockerfile: stages deps (what spark-check uses) and task (hadoop-aws 3.4.2, SDK bundle 2.29.52, analyticsaccelerator 1.2.1, all SHA-256 pinned; user 10001; the code). Makefile: spark-image builds --target deps; new spark-task-image and spark-task-check (--network none).
+- spark/tests/test_task.py: settings, refusals, an end-to-end subprocess --days run with the task settings, and s3a:// resolving to S3AFileSystem (skipped outside the task image).
+- infra/main: ecr.tf (zz-spark, keeps 3), ecs.tf (zz-spark task definition: 4 vCPU, 30 GB, 200 GiB, `timeout 10h` entry point, stopTimeout 120; log group /ecs/zz-spark), iam.tf (zz-spark, zz-spark-exec), variables.tf (spark_image_tag, spark_task_enabled), outputs.tf.
+- .github: terraform.yml (SPARK_PATHS tag; zz-spark repository applied with zz-engine's; push the image; then the full apply), run-spark.yml and run-spark.sh, ci.yml job spark-task.
+- docs: D68-D70; budget.md Z2-S3b (Fargate prices from AWS's price list); plan.md; CLAUDE.md Commands; METRICS.md. Resolved: the D57 open question (where the month job runs) is settled by D68.
 
 ## Deviations from brief
-- qt-run-engine-trap: CI had no shellcheck step, so one was added. run-month.sh and run-glue.sh set no trap, so unchanged. While reproducing with non-executable stubs, the real `aws s3api list-buckets` ran twice locally (read-only; both failed InvalidAccessKeyId), against the no-aws rule.
-- aws-lambda-go v1.54.0 (v1.55 needs Go 1.26) and service/lambda v1.118.3 (v1.119 bumps the SDK core); D63.
-- The plan has one new resource the brief did not list, aws_ecr_lifecycle_policy.engine (keep 3); the zz-engine role's description changes in place. A repository pull policy failed the plan job's Access Analyzer lint (no Resource element), so the pull moved to the role (D63).
-- Additions: <mode>/select.json so a rerun does not select again; check never resumes; the workflow refuses 2026-11 and the binary needs -allow-holdout (D23); g charges skipped losses' time to labelled ones (D64).
-- The first `gh pr create` picked up a stale /tmp/zz-pr-body.md from the S4a session; the body was replaced a minute later.
+- stopTimeout cannot cap run time (it is the SIGTERM grace on a StopTask; Fargate's maximum is 120 s). The cap is `timeout 10h` in the task definition's entry point. The runner waits up to 345 minutes, then leaves the task to its cap; task_id input as in run-month (D70).
+- s3a was not tested with the existing fakes: internal/s3sink/fakes3 is a Go test helper with no HEAD or multipart support. The test checks offline FileSystem resolution, not I/O (D69).
+- The task reuses the zz-parse security group (no new SG, so the plan stays as the brief listed). spark-task-check is not part of `make check` (it downloads the 640 MB SDK bundle once); it runs in CI as job spark-task.
+- The role also allows GetObject on the bare keys results and tmp (S3A's parent probe), and run-spark.sh also refuses while another zz-spark task runs. plan.md's batch-lane line and draft resume bullet no longer say Glue.
 
 ## Checks
-- `make check`: exit 0; lint pass; go test -race: 281 tests and subtests passed, 0 failed (go test -json); spark-check: ruff pass, pytest 46 passed. `go test -race -count=3 ./internal/enginerun`: pass.
-- `make engine-check`: pass. `terraform fmt` and `validate` (infra/main): pass.
-- Preflight, plan job run 48303395699: no "is denied access"; ConcurrentExecutions 10, UnreservedConcurrentExecutions 10, quota "Concurrent executions" 10.0 (no function-memory quota listed); ECR: zz-parser only. Default concurrency stays 8 (8 + 2 = 10). METRICS.md rows dated 2026-12-09.
-- CI on PR #14 (run 48485171686 and its CI run): go, spark, engine, terraform check and plan pass. Plan: 5 to add (ECR zz-engine and its lifecycle policy, log group, function), 2 in place (zz-engine role and policy), zz-parse task definition replaced (new parser image tag, D45). The first plan failed the IAM lint (fixed, D63).
+- `make check`: exit 0; lint pass; go test -race: 281 passed, 0 failed (go test -json); spark-check: ruff pass, pytest 53 passed, 1 skipped (the S3A test).
+- `make spark-task-check`: 8 passed (77.11 s). `terraform fmt -check` and `validate` (infra/main): pass; infra/bootstrap unchanged. shellcheck (koalaman/shellcheck:stable, all .github/scripts): pass. run-spark.sh check: 2026-11, days 31, 0, a bad month and a bad task_id refused; wait_task parsed a stubbed describe-tasks (fake aws on PATH, no AWS call).
+- Task image: 2.54GB content size, 5600397990 bytes uncompressed (METRICS.md, 2026-12-10). Fargate us-east-2 prices: price list publicationDate 2026-12-10T17:55:00Z (budget.md).
 
 ## Not verified
-- CreateFunction on this account (the first apply is the real check, D63); the REPORT line on real Lambda and whether Billed Duration includes init for images; part reads within 1,769 MB (the probe's max_memory_used shows it); the OIDC token-file refresh over hours; the buildx flags in the apply job.
+- S3A on Fargate: container credentials, the bucket via the gateway endpoint, the parent-key probes against the zz-spark policy, the default committer's copy-on-commit. Memory headroom at 24g of 30 GB; spill volume on 200 GiB; full-month run time against the 10 h cap; image pull time; the buildx push in the apply job.
+- The Fargate vCPU quota of 6 is the brief's figure, not read from the account.
 ## Open issues and questions
-- No test covers TLS inside the engine image (engine/Dockerfile): `check` mode reads fixture Parquet on the runner, so only a real Lambda run reaches S3.
-- Where the Spark month job runs (D57): options A Fargate Spark local, B ECS cluster, C wait for AWS; undecided. Blocked on it: join labels into the month analysis and run the loss-type family (D54, D67).
-- internal/enginerun/dispatch.go invokeOnce: a failed invocation's billing counts in the run but is not stored, so a rerun's month total misses it; the breaker stops up to 8 x 1,555 GB-s below 160,000 (D64).
-- internal/labels/replay.go replayMu: drop only after Go 1.25 and a corentings/chess release that fixes the races (D61). AWS denies Glue CreateJob (case 179661965000557). Graviton waits for the provider (D52). A --days Glue run replaces results/month=M/ (D53).
-- Month parse: no retry or resume (D50), bottleneck unmeasured (D49); a run past 6 hours needs run-month with task_id; cancelling run-month or run-glue does not stop the AWS run. Monthly budget misses a slow burn (D38); /aws-glue/* logs have no retention.
-- internal/parquetout/parquetout.go Commit swap window; internal/parse/parse.go writeStats; duplicate games in one input not removed; internal/history/normalize.go unlisted Chess.com Termination fails; CI spark job has no layer cache; Pyright cannot resolve pyspark or pytest.
+- PR #17 (docs: 2026-10 Lambda engine runs) is open and also edits docs/STATUS.md and METRICS.md; whichever merges second needs a rebase.
+- spark/tests/test_task.py end-to-end test takes about a minute (1,000 bootstrap replicates in a fresh JVM). run-month.sh does not refuse while zz-spark runs (D68).
+- No test covers TLS inside the engine image (engine/Dockerfile). internal/enginerun/dispatch.go invokeOnce: a failed invocation's billing is not stored for a rerun (D64).
+- internal/labels/replay.go replayMu: drop only after Go 1.25 and a corentings/chess fix (D61). AWS denies Glue CreateJob (case 179661965000557). Graviton waits for the provider (D52). A --days run replaces results/month=M/ (D53).
+- Month parse: no retry or resume (D50), bottleneck unmeasured (D49); cancelling run-month, run-glue or run-spark does not stop the AWS run. Monthly budget misses a slow burn (D38); /aws-glue/* logs have no retention.
+- internal/parquetout/parquetout.go Commit swap window; internal/parse/parse.go writeStats; duplicate games in one input not removed; internal/history/normalize.go unlisted Chess.com Termination fails; CI spark jobs have no layer cache; Pyright cannot resolve pyspark or pytest.
 ## Suggested next session
-After Ryan's check, probe and sample runs: record the three _engine_stats.json in METRICS.md; then the Spark platform decision (D57) and the labels join.
+After Ryan's smoke and full-month runs: record run time, vCPU-hours and stage counts in METRICS.md, check the Athena reconciliation, then join the engine labels and run the loss-type family (D54, D67).
