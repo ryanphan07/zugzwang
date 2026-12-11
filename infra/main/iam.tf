@@ -158,3 +158,89 @@ resource "aws_iam_role_policy" "engine" {
   role   = aws_iam_role.engine.id
   policy = data.aws_iam_policy_document.engine.json
 }
+
+# ---- Spark month task roles (Fargate, D68) ------------------------------------
+# The zz-glue statements for the data bucket, narrowed to what month.py
+# touches: read parquet/, write results/ and tmp/. The trust policy is
+# ecs.tf's ecs_tasks_trust; the boundary is unchanged.
+
+resource "aws_iam_role" "spark" {
+  name                 = "zz-spark"
+  path                 = "/zz/"
+  description          = "Zugzwang Spark month task: reads parquet/, writes results/ and tmp/ (D68)."
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_trust.json
+  permissions_boundary = local.boundary_arn
+}
+
+data "aws_iam_policy_document" "spark" {
+  # S3A lists prefixes to tell files from directories, as zz-glue does.
+  statement {
+    sid       = "ListData"
+    actions   = ["s3:ListBucket"]
+    resources = [local.data_arn]
+  }
+
+  statement {
+    sid       = "ReadParquet"
+    actions   = ["s3:GetObject"]
+    resources = ["${local.data_arn}/parquet/*"]
+  }
+
+  # The bare "results" and "tmp" keys too: S3A's mkdirs checks that no parent
+  # path is a file with a HEAD, and a HEAD the role may not make is a 403,
+  # which S3A reports as an error, not as a missing key.
+  # AbortMultipartUpload lets S3A clean up an upload it could not finish.
+  statement {
+    sid     = "WriteResults"
+    actions = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+    resources = [
+      "${local.data_arn}/results",
+      "${local.data_arn}/results/*",
+      "${local.data_arn}/tmp",
+      "${local.data_arn}/tmp/*",
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "spark" {
+  name   = "zz-spark"
+  role   = aws_iam_role.spark.id
+  policy = data.aws_iam_policy_document.spark.json
+}
+
+# Execution role: what ECS does before the container starts: pull the image
+# and create the log stream. No secrets: the Spark job needs none.
+resource "aws_iam_role" "spark_exec" {
+  name                 = "zz-spark-exec"
+  path                 = "/zz/"
+  description          = "ECS agent for the Spark month task: image pull and logs (D68)."
+  assume_role_policy   = data.aws_iam_policy_document.ecs_tasks_trust.json
+  permissions_boundary = local.boundary_arn
+}
+
+data "aws_iam_policy_document" "spark_exec" {
+  # GetAuthorizationToken has no resource-level permissions.
+  statement {
+    sid       = "EcrAuth"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid       = "EcrPull"
+    actions   = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability"]
+    resources = [aws_ecr_repository.spark.arn]
+  }
+
+  statement {
+    sid       = "Logs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${local.logs_arn}:log-group:${local.spark_log_group}:log-stream:*"]
+  }
+}
+
+resource "aws_iam_role_policy" "spark_exec" {
+  name   = "zz-spark-exec"
+  role   = aws_iam_role.spark_exec.id
+  policy = data.aws_iam_policy_document.spark_exec.json
+}

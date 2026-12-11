@@ -27,6 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make spark-check
+  # The Fargate image (D69): test_task.py with no network, the S3A connector required.
+  spark-task:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make spark-task-check
   # The real Stockfish in the engine image on the fixture losses (D59): two runs
   # must be byte-identical and match testdata/golden/engine_labels.json.
   engine:

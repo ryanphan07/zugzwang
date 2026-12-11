@@ -1,0 +1,81 @@
+name: Run month on Spark (Fargate)
+
+# D70. Starts one ECS Fargate task, zz-spark, that runs the month Spark job
+# (spark/zugzwang/month.py) in Spark local mode (D68): it reads
+# s3://zz-data-*/parquet/month=<MONTH>/ and writes results/month=<MONTH>/,
+# which the Athena tables read (D55). The script waits for the task, fails
+# unless it exited 0, shows the stage counts and, for a full month, checks the
+# Athena counts. Builds nothing: the image and task definition come from
+# terraform.yml's apply. Every run waits for Ryan's approval of aws-apply.
+#
+# Never alongside run-month: the account's Fargate quota is 6 vCPU and each
+# task takes 4, so the script refuses to start while a zz-parse task runs.
+# The task's own cap is 10 hours (`timeout` in the task definition); this job
+# waits at most 345 minutes, then fails and leaves the task running: rerun
+# with task_id to keep waiting. Cancelling this workflow does not stop the task.
+on:
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "Parsed month, YYYY-MM. The holdout month 2026-11 is refused (D23)."
+        required: true
+        type: string
+      days:
+        description: "First n days only (counts and timings, no estimates); blank runs the whole month."
+        required: false
+        type: string
+        default: ""
+      task_id:
+        description: "Advanced: wait for this already-running zz-spark task ID instead of starting one."
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-spark
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    environment: aws-apply
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        env:
+          MONTH: ${{ inputs.month }}
+          DAYS: ${{ inputs.days }}
+          TASK_ID: ${{ inputs.task_id }}
+        run: bash .github/scripts/run-spark.sh check
+      - name: Require bootstrap outputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: |
+          if [ -z "$APPLY_ROLE" ]; then
+            echo "::error::Set ZZ_APPLY_ROLE_ARN (infra/bootstrap/README.md)."
+            exit 1
+          fi
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          role-session-name: zz-run-spark-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Run the Spark task, then reconcile counts
+        working-directory: ${{ runner.temp }}
+        env:
+          MONTH: ${{ inputs.month }}
+          DAYS: ${{ inputs.days }}
+          TASK_ID: ${{ inputs.task_id }}
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/run-spark.sh" run

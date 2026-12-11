@@ -48,6 +48,18 @@ output "parse_task_family" {
   value = aws_ecs_task_definition.parse.family
 }
 
+output "spark_repository" {
+  value = aws_ecr_repository.spark.name
+}
+
+output "spark_task_family" {
+  value = one(aws_ecs_task_definition.spark[*].family)
+}
+
+output "spark_role_name" {
+  value = aws_iam_role.spark.name
+}
+
 output "parse_security_group_id" {
   value = aws_security_group.parse.id
 }

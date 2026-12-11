@@ -56,6 +56,20 @@ Lambda prices read 2026-12-09 from AWS's public price list for us-east-2 (https:
 | Runner to S3 (shards, select.json, labels uploaded from GitHub's runner) and Lambda reading parquet/ | main | data transfer in free; S3 to Lambda in us-east-2 free | $0 |
 | Lambda responses and S3 reads to the runner (keys, losses, outcomes; shard reads on a resume) | main | $0.09 per GB out after 100 GB a month free | $0: well under 1 GB per run |
 
+## Created by Z2-S3b (infra/main ecs.tf, ecr.tf, iam.tf; D68-D70)
+Fargate prices read 2026-12-10 from AWS's public price list for us-east-2 (https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonECS/current/us-east-2/index.json, publicationDate 2026-12-10T17:55:00Z), Linux/x86 On-Demand: USE2-Fargate-vCPU-Hours:perCPU $0.04048 per vCPU-hour; USE2-Fargate-GB-Hours $0.004445 per GB-hour; USE2-Fargate-EphemeralStorage-GB-Hours $0.000111 per GB-hour beyond the 20 GB every task gets. These match the Z2-S2 rows above, which came from third-party tables. The public IPv4 rate ($0.005 an hour) is the Z2-S2 row's and was not re-read. Fargate has no free allowance on the free plan: every task-second is paid from the account's credits (D8), not from an always-free tier.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| Task definition zz-spark, roles zz-spark and zz-spark-exec | main | free | $0 |
+| Fargate task zz-spark: 4 vCPU, 30 GB, 200 GiB ephemeral storage, Linux/x86, only while a run-spark task runs | main | 4 x $0.04048 + 30 x $0.004445 + 180 x $0.000111 = $0.31525 an hour | hard cap 10 h (D70, `timeout` in the task definition): 10 h x $0.31525 = $3.1525 per run at most; a 1-day smoke run is billed by the second (one-minute minimum) |
+| Public IPv4 address on the running task | main | $0.005 an hour | 10 h x $0.005 = $0.05 per run at most |
+| ECR repository zz-spark (keeps 3 images, untagged expire after a day, basic scan on push) | main | $0.10 per GB-month; basic scanning free | image size: METRICS.md row "Spark task image, content size" (2026-12-10); three tags share the deps layers, so about one image's size x $0.10 a month, under $1 a month even with no layer shared |
+| Image pull from ECR into the task (layers served from S3 in us-east-2) | main | same-region transfer free | $0 |
+| CloudWatch Logs /ecs/zz-spark, 14-day retention | main | $0.50 per GB ingested; $0.03 per GB-month | under $0.05 per run (Spark at WARN level plus the job's count lines) |
+| S3 requests for one run (Parquet reads, results writes, the default committer's copy and delete of each output file) | main | $0.005 per 1,000 PUT/COPY/LIST; $0.0004 per 1,000 GET; deletes free | under $0.10 per run |
+| Athena counts after a full month (the two named queries, D55) | main | $5 per TB scanned, 10 MB minimum per query | $0.0001 per full-month run (footers only), as in the Z2-S3 rows |
+| Total per run | | | at most $3.1525 + $0.05 + under $0.10 (S3) + under $0.05 (logs) + $0.0001 (Athena): under $3.36 at the 10-hour cap, paid from credits |
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |

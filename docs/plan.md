@@ -19,7 +19,7 @@ The full planning doc lives in Ryan's job-search plan (Project 3: Zugzwang tab).
 Ryan's accounts (the only real accounts a session may read): Chess.com `idkanamechess`, Lichess `BobbyFisher12`.
 
 ## Architecture
-Batch lane, once per month: PGN parser (Go, ECS task) → S3 Parquet by month and time control → Stockfish on Lambda for sampled losses → PySpark on Glue (sessions, expected scores, residuals, loss types, curves) → S3 results, Athena, cohort curves in Postgres.
+Batch lane, once per month: PGN parser (Go, ECS task) → S3 Parquet by month and time control → Stockfish on Lambda for sampled losses → PySpark in Spark local mode on one Fargate task, D68 (sessions, expected scores, residuals, loss types, curves) → S3 results, Athena, cohort curves in Postgres.
 Live lane: Lichess event streams and Chess.com polling → ingestor (Go) → Kafka topic keyed by player → session tracker (Go, in-memory state with snapshots) → notifier (live page via SSE, ntfy). A replayer feeds a real historical month into Kafka at a chosen speed for load tests. Go API serves profiles, curves and findings behind CloudFront.
 
 ## Phases
@@ -34,7 +34,7 @@ Gate: parser counts match exactly; plan committed before any full-month run. Rya
 ### Z2 — AWS, the full-scale finding and engine checks (about 5 sessions; 30 min)
 1. Terraform foundation: remote state, VPC without NAT, S3, ECR, IAM, GitHub OIDC, budget alarms; plan on PR, apply on merge after approval.
 2. Month parse on AWS (D45): the Go parser on ECS Fargate streams the discovery month from Lichess into Parquet on S3; count gate against Lichess's published total (D47).
-3. Discovery month on Glue with stage-by-stage count reconciliation; Athena tables. Glue jobs are denied for the account; the job is off (D57) and where the month job runs is an open design call. H1, H2 and the secondary breakdowns only; the loss-type family runs once, after step 4 adds the engine types (D54).
+3. Discovery month with stage-by-stage count reconciliation; Athena tables. Glue jobs are denied for the account and the job is off (D57); S3b runs the month Spark job in Spark local mode on one Fargate task, zz-spark, from the run-spark workflow (D68-D70), and the holdout month runs on the same platform (D70). H1, H2 and the secondary breakdowns only; the loss-type family runs once, after step 4 adds the engine types (D54).
 4. Engine checks, in two sessions (D58). S4a: the Stockfish loss labeler in Go, its engine image, and seconds per labelled loss measured locally on Ryan's own losses. S4b: the same image on Lambda with a Go dispatcher on the GitHub runner (D63, D64), a probe that measures billed GB-s per labelled loss on Lambda itself, the pre-registered sampling and sample-size rules (D65-D67), and the 2026-10 population sample. Joining labels into the month analysis and running the loss-type family move to the session after the Spark platform decision (D57).
 5. Holdout confirmation and a draft findings page.
 Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).
@@ -54,7 +54,7 @@ Gate: game-end-to-nudge latency recorded; Chess.com delay measured; from-scratch
 ## Resume targets
 Templates only: every bracket is filled from METRICS.md after measurement, never before.
 - Built Zugzwang, a Go and Kafka service that follows signed-in chess players' games and nudges them between games at a tilt threshold measured from [N]M real games; deployed on AWS (ECS, EC2, S3, Lambda) with Terraform
-- Processed [N]M Lichess games ([X] GB of compressed PGN) with a concurrent Go parser and PySpark on AWS Glue, sessionizing play and scoring every game against its rating-expected result
+- Processed [N]M Lichess games ([X] GB of compressed PGN) with a concurrent Go parser and PySpark on AWS Fargate, sessionizing play and scoring every game against its rating-expected result
 - Tested two pre-registered tilt hypotheses with player-level bootstrap intervals and confirmed them on a held-out month: [finding] (95% CI [a, b])
 - Classified [N]k losses as blunders, time trouble, traps or drawn-out "humiliation" with Stockfish fanned out on AWS Lambda, and found [type] cost the most in the next game
 - Replayed a month of real games through Kafka at [N]x speed ([N]k events/s, max lag [X] s), keying by player so each consumer owns its players' session state

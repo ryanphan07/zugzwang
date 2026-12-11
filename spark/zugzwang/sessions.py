@@ -245,9 +245,14 @@ def run(spark: SparkSession, in_path: str, out_path: str, session_gap_s: float =
     return summary
 
 
-def session(driver_memory: str | None = "4g", master: str | None = "local[*]") -> SparkSession:
-    """master=None keeps the cluster's own (AWS Glue); the UTC and TIMESTAMP_MICROS settings hold on both."""
+def session(
+    driver_memory: str | None = "4g", master: str | None = "local[*]", conf: dict[str, str] | None = None
+) -> SparkSession:
+    """master=None keeps the cluster's own (AWS Glue); the UTC and TIMESTAMP_MICROS settings hold on both.
+    conf adds settings before the session starts (zugzwang.task's Fargate settings, D68)."""
     builder = SparkSession.builder.appName("zugzwang-sessions")
+    for key, value in (conf or {}).items():
+        builder = builder.config(key, value)
     if master is not None:
         builder = (
             builder.master(master)

@@ -1,4 +1,4 @@
-.PHONY: lint test check build sample parse my-history reconcile spark-image spark-check spark-local engine-image label engine-check
+.PHONY: lint test check build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check
 
 DAYS ?= 3
 
@@ -41,11 +41,22 @@ SPARK_IMAGE := zugzwang-spark
 SPARK_RUN := docker run --rm
 
 spark-image:
-	docker build -q -t $(SPARK_IMAGE) spark >/dev/null
+	docker build -q --target deps -t $(SPARK_IMAGE) spark >/dev/null
 
 spark-check: spark-image
 	$(SPARK_RUN) -v "$(CURDIR)":/repo:ro -w /repo/spark $(SPARK_IMAGE) \
 		sh -c 'ruff check --no-cache . && ruff format --no-cache --check . && python -m pytest -q'
+
+# The Fargate image (D69): spark-image plus the S3A jars and the code. The
+# check runs test_task.py in it with no network, requiring the S3A connector.
+SPARK_TASK_IMAGE := zugzwang-spark-task
+
+spark-task-image:
+	docker build -q --target task -t $(SPARK_TASK_IMAGE) spark >/dev/null
+
+spark-task-check: spark-task-image
+	$(SPARK_RUN) --network none --hostname localhost -e ZZ_REQUIRE_S3A=1 -v "$(CURDIR)":/repo:ro -w /repo/spark \
+		--entrypoint python $(SPARK_TASK_IMAGE) -m pytest -q tests/test_task.py
 
 # Reads .env for ZZ_SPARK_DRIVER_MEMORY if it is not set (variables already set win).
 spark-local: spark-image
