@@ -37,3 +37,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Docker multi-stage build, apt-get in the final debian:bookworm-slim stage; golden engine-label check.
 **Measured:** METRICS.md rows dated 2026-12-10: Engine image with ca-certificates, uncompressed size and compressed size.
 **Unverified:** an S3 read from the zz-engine function (the probe run after merge and apply).
+
+## 2026-12-10 — qt-record-engine-runs
+**Built:** The engine fan-out ran on AWS for month 2026-10: a golden check, a timing probe that set the sample size, and the sample's labels written as S3 shards; reruns resumed from the stored shards without relabelling.
+**How:** Go dispatcher on a GitHub Actions runner, AWS Lambda container image with Stockfish 19 at depth 18, S3 shards and stored selection for resume, billed GB-s taken from Lambda REPORT lines.
+**Measured:** METRICS.md rows "Engine on Lambda, check run" and "probe run" dated 2026-12-10, and "sample run" dated 2026-12-11: labelled, skipped, select and label billed GB-s, mean seconds and GB-s per labelled loss, p95 and p99 seconds, cold starts, max memory used; check golden labels; probe n_sample; sample shards, shard size K, month_billed_gb_s_recorded.
+**Unverified:** blunder and humiliation rate on the sample (not read yet); the labels join.
