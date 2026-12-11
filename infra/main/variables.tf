@@ -52,3 +52,19 @@ variable "engine_lambda_enabled" {
   type        = bool
   default     = true
 }
+
+variable "spark_image_tag" {
+  description = "Tag of the zz-spark image the Spark month task runs: the commit SHA that last changed the image's sources, computed and pushed by terraform.yml (D69)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.spark_image_tag))
+    error_message = "spark_image_tag must be a full git commit SHA."
+  }
+}
+
+variable "spark_task_enabled" {
+  description = "Create the zz-spark task definition and its log group (D68). The ECR repository and the roles stay either way."
+  type        = bool
+  default     = true
+}

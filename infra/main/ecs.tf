@@ -191,3 +191,86 @@ resource "aws_ecs_task_definition" "parse" {
     }
   }
 }
+
+# ---- Spark month job (D68-D70) ----------------------------------------------------
+# The month Spark job (spark/zugzwang/month.py) in Spark local mode inside one
+# Fargate task, in place of the Glue job AWS denies (D57). Same cluster,
+# public subnets, public IP and security group as zz-parse (D45), so no NAT:
+# the image comes from ECR, S3 goes through the gateway endpoint. The
+# run-spark workflow starts it after Ryan approves aws-apply.
+#
+# Quota: the account's default Fargate On-Demand quota is 6 vCPU, and
+# zz-parse (4) plus zz-spark (4) is 8, so the two never run at once;
+# run-spark.sh refuses to start while a zz-parse task runs.
+#
+# Costs (docs/budget.md): billed per second while a task runs, for 4 vCPU,
+# 30 GB, the 180 GB of ephemeral storage above the free 20 GB and the public
+# IPv4 address. The cap: `timeout` ends the job after spark_max_hours, and a
+# task stops when its one essential container exits.
+
+locals {
+  spark_log_group = "/ecs/zz-spark"
+  spark_max_hours = 10 # keep in step with MAX_HOURS in .github/scripts/run-spark.sh
+}
+
+resource "aws_cloudwatch_log_group" "spark" {
+  count             = var.spark_task_enabled ? 1 : 0
+  name              = local.spark_log_group
+  retention_in_days = 14
+}
+
+resource "aws_ecs_task_definition" "spark" {
+  count                    = var.spark_task_enabled ? 1 : 0
+  family                   = "zz-spark"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  # 4 vCPU and 30 GB, the most memory Fargate allows with 4 vCPU (D68).
+  cpu                = "4096"
+  memory             = "30720"
+  task_role_arn      = aws_iam_role.spark.arn
+  execution_role_arn = aws_iam_role.spark_exec.arn
+
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+
+  # The maximum Fargate allows: Spark's shuffle spill and S3A's upload
+  # buffers live under /scratch on this storage (spark/zugzwang/task.py).
+  ephemeral_storage {
+    size_in_gib = 200
+  }
+
+  # The arguments (--month, --data, --days) come from the run-spark workflow
+  # as a command override; the entry point and its time cap do not.
+  container_definitions = jsonencode([
+    {
+      name       = "spark"
+      image      = "${aws_ecr_repository.spark.repository_url}:${var.spark_image_tag}"
+      essential  = true
+      entryPoint = ["timeout", "--kill-after=120", "${local.spark_max_hours}h", "python", "-m", "zugzwang.task"]
+      # Fargate's maximum: on a StopTask, SIGTERM then up to 120 s before SIGKILL.
+      stopTimeout = 120
+      environment = [{ name = "AWS_REGION", value = var.region }]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.spark[0].name
+          awslogs-region        = var.region
+          awslogs-stream-prefix = "spark"
+        }
+      }
+    }
+  ])
+
+  lifecycle {
+    # zz-apply may pass only roles under /zz/ to ECS tasks (D37).
+    precondition {
+      condition = alltrue([
+        for arn in [aws_iam_role.spark.arn, aws_iam_role.spark_exec.arn] :
+        can(regex("^arn:[a-z-]+:iam::[0-9]{12}:role/zz/[A-Za-z0-9+=,.@_-]+$", arn))
+      ])
+      error_message = "Both Spark task roles must live under role/zz/, or zz-apply cannot pass them (D37)."
+    }
+  }
+}

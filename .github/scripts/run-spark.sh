@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# Used by .github/workflows/run-spark.yml (D70).
+#   check: validate MONTH, DAYS and TASK_ID; refuse the holdout month (D23).
+#   run:   refuse while a zz-parse or another zz-spark task runs (the 6 vCPU
+#          Fargate quota fits one 4-vCPU task, D68); start the zz-spark task
+#          (unless TASK_ID is set), poll it once a minute until it stops, and
+#          exit 1 unless the container exited 0. Then write summary.json's
+#          stage counts to the job summary and, for a full month, check the
+#          Athena tables' counts against them.
+# The spending cap is the task's own: `timeout` in the task definition's
+# entry point ends the job after MAX_HOURS. The runner's deadline only ends
+# the wait (GitHub stops hosted jobs at 6 hours); rerun with task_id to keep
+# waiting. A task found running past the cap plus 15 minutes is stopped.
+# zz-apply sessions last at most an hour, so the poll re-assumes zz-apply with
+# a fresh GitHub OIDC token every 45 minutes.
+# Output carries IDs, counts, durations and statuses only: no estimate.
+set -euo pipefail
+
+HOLDOUT_MONTH=2026-11
+CLUSTER=zz
+FAMILY=zz-spark
+MAX_HOURS=10      # keep in step with spark_max_hours in infra/main/ecs.tf
+TASK_VCPU=4       # the zz-spark task definition's cpu, for vCPU-hours
+WAIT_MINUTES=345  # under the workflow's 360-minute job timeout
+WORKGROUP=zz
+SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/stdout}
+
+check() {
+  if [[ ! $MONTH =~ ^20[0-9]{2}-(0[1-9]|1[0-2])$ ]]; then
+    echo "::error::month must be YYYY-MM"
+    exit 1
+  fi
+  if [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
+    echo "::error::$HOLDOUT_MONTH is the holdout month (D23); this workflow refuses it."
+    exit 1
+  fi
+  if [[ -n $DAYS ]]; then
+    last=$(date -u -d "$MONTH-01 +1 month -1 day" +%d)
+    if [[ ! $DAYS =~ ^[1-9][0-9]?$ ]] || ((10#$DAYS > 10#$last - 1)); then
+      echo "::error::days must be blank (whole month) or 1-$((10#$last - 1)) for $MONTH"
+      exit 1
+    fi
+  fi
+  if [[ -n $TASK_ID && ! $TASK_ID =~ ^[0-9a-f]{32}$ ]]; then
+    echo "::error::task_id must be an ECS task ID (32 hex characters)"
+    exit 1
+  fi
+}
+
+refresh_credentials() {
+  local token creds
+  token=$(curl -sSf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+  echo "::add-mask::$token"
+  creds=$(env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN \
+    aws sts assume-role-with-web-identity --no-sign-request \
+    --role-arn "$APPLY_ROLE" --role-session-name "zz-run-spark-$GITHUB_RUN_ID" \
+    --web-identity-token "$token" --duration-seconds 3600 \
+    --query Credentials --output json)
+  AWS_ACCESS_KEY_ID=$(jq -r .AccessKeyId <<<"$creds")
+  AWS_SECRET_ACCESS_KEY=$(jq -r .SecretAccessKey <<<"$creds")
+  AWS_SESSION_TOKEN=$(jq -r .SessionToken <<<"$creds")
+  echo "::add-mask::$AWS_SECRET_ACCESS_KEY"
+  echo "::add-mask::$AWS_SESSION_TOKEN"
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+}
+
+find_bucket() {
+  local name
+  name=$(aws s3api list-buckets --query "Buckets[?starts_with(Name, 'zz-data-')].Name" --output text)
+  if [[ -z $name || $name == *$'\t'* ]]; then
+    echo "::error::could not find exactly one zz-data-* bucket; has terraform.yml applied?"
+    exit 1
+  fi
+  BUCKET=$name
+  RESULTS="s3://$BUCKET/results/month=$MONTH"
+}
+
+# Prints how many tasks of a family are running or about to.
+running() {
+  aws ecs list-tasks --cluster "$CLUSTER" --family "$1" --desired-status RUNNING \
+    --query 'length(taskArns)' --output text
+}
+
+start_task() {
+  local subnets sg overrides arn n
+  if ! aws ecs describe-task-definition --task-definition "$FAMILY" >/dev/null 2>&1; then
+    echo "::error::task definition $FAMILY does not exist: has terraform.yml applied with spark_task_enabled = true?"
+    exit 1
+  fi
+  n=$(running zz-parse)
+  if ((n > 0)); then
+    echo "::error::$n zz-parse task(s) running; the Fargate quota (6 vCPU) fits one 4-vCPU task, so wait for it (D68)"
+    exit 1
+  fi
+  n=$(running "$FAMILY")
+  if ((n > 0)); then
+    echo "::error::a $FAMILY task is already running; rerun with its task_id to wait for it"
+    exit 1
+  fi
+  subnets=$(aws ec2 describe-subnets --filters "Name=tag:Name,Values=zz-public-*" \
+    --query 'Subnets[].SubnetId' --output text | tr '\t' ',')
+  sg=$(aws ec2 describe-security-groups --filters "Name=group-name,Values=zz-parse" \
+    --query 'SecurityGroups[0].GroupId' --output text)
+  if [[ -z $subnets || $sg == None ]]; then
+    echo "::error::could not find the public subnets and the zz-parse security group; has terraform.yml applied?"
+    exit 1
+  fi
+  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" '{containerOverrides: [{
+    name: "spark",
+    command: (["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end))
+  }]}')
+  arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$FAMILY" --launch-type FARGATE \
+    --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=ENABLED}" \
+    --overrides "$overrides" --query 'tasks[0].taskArn' --output text)
+  if [[ -z $arn || $arn == None ]]; then
+    echo "::error::run-task started no task"
+    exit 1
+  fi
+  TASK_ID=${arn##*/}
+  echo "started task $TASK_ID for month=$MONTH days=${DAYS:-all} (output prefix results/month=$MONTH/)"
+}
+
+# Seconds since the epoch for an ISO timestamp from describe-tasks; empty for None.
+epoch() {
+  if [[ -n $1 && $1 != None ]]; then
+    date -u -d "$1" +%s
+  fi
+}
+
+wait_task() {
+  local refreshed=$SECONDS waited=$SECONDS status last exit_code reason started stopped secs vcpu_h
+  while :; do
+    if ((SECONDS - refreshed > 45 * 60)); then
+      refresh_credentials
+      refreshed=$SECONDS
+    fi
+    status=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ID" \
+      --query 'tasks[0].[lastStatus, containers[0].exitCode, startedAt, stoppedAt, stoppedReason]' --output text)
+    IFS=$'\t' read -r last exit_code started stopped reason <<<"$status"
+    started=$(epoch "$started")
+    if [[ $last == STOPPED ]]; then
+      stopped=$(epoch "$stopped")
+      secs=$((${stopped:-0} - ${started:-${stopped:-0}}))
+      vcpu_h=$(awk -v s="$secs" -v c="$TASK_VCPU" 'BEGIN { printf "%.2f", s * c / 3600 }')
+      echo "task $TASK_ID stopped: exit_code=$exit_code run_s=$secs vcpu_hours=$vcpu_h reason=$reason"
+      {
+        echo "### zz-spark task (month=$MONTH, days=${DAYS:-all})"
+        echo
+        echo "| task ID | exit code | run time (s) | vCPU-hours |"
+        echo "| --- | --- | --- | --- |"
+        echo "| $TASK_ID | $exit_code | $secs | $vcpu_h |"
+        echo
+      } >>"$SUMMARY"
+      echo "Logs: CloudWatch log group /ecs/zz-spark, stream spark/spark/$TASK_ID"
+      [[ $exit_code == 0 ]] && return 0
+      [[ $exit_code == 124 || $exit_code == 137 ]] && echo "::error::the job hit its ${MAX_HOURS}-hour cap"
+      echo "::error::the Spark task did not exit 0"
+      exit 1
+    fi
+    if [[ -n $started ]] && (($(date -u +%s) - started > MAX_HOURS * 3600 + 15 * 60)); then
+      echo "::error::task $TASK_ID is past its ${MAX_HOURS}-hour cap plus 15 minutes; stopping it"
+      aws ecs stop-task --cluster "$CLUSTER" --task "$TASK_ID" --reason "run-spark: past the cap" >/dev/null
+    fi
+    if ((SECONDS - waited > WAIT_MINUTES * 60)); then
+      echo "::error::still $last after $WAIT_MINUTES minutes; rerun with task_id=$TASK_ID to keep waiting (the task's own cap is $MAX_HOURS hours)"
+      exit 1
+    fi
+    echo "$(date -u +%H:%M) $last"
+    sleep 60
+  done
+}
+
+stage_counts() {
+  aws s3api head-object --bucket "$BUCKET" --key "results/month=$MONTH/_SUCCESS" >/dev/null || {
+    echo "::error::$RESULTS/_SUCCESS is missing after a successful run"
+    exit 1
+  }
+  aws s3 cp "$RESULTS/summary.json" summary.json --only-show-errors
+  {
+    echo "#### Stage counts (summary.json)"
+    echo
+    echo "| stage | count |"
+    echo "| --- | --- |"
+    jq -r '
+      (.parse | to_entries[] | "| parse \(.key) | \(.value) |"),
+      "| Parquet rows | \(.parquet_rows) |",
+      "| sessions rows_read | \(.rows_read) |",
+      (.rows_excluded | to_entries[] | "| sessions excluded \(.key) | \(.value) |"),
+      "| sessions rows_written | \(.rows_written) |",
+      "| players | \(.players) |",
+      "| sessions | \(.sessions) |",
+      (.games_by_speed_class | to_entries[] | "| rows \(.key) | \(.value) |"),
+      "| H1 treated | \(.h1_treated) |",
+      "| H2 treated | \(.h2_treated) |",
+      "| overlap excluded | \(.overlap_excluded) |"' summary.json
+    echo
+  } | tee -a "$SUMMARY"
+}
+
+# Prints the single count a named query returns for MONTH.
+athena_count() {
+  local name=$1 ids query qid state
+  ids=$(aws athena list-named-queries --work-group "$WORKGROUP" --query NamedQueryIds --output text)
+  # shellcheck disable=SC2086 # ids is a whitespace-separated list
+  query=$(aws athena batch-get-named-query --named-query-ids $ids \
+    --query "NamedQueries[?Name=='$name'] | [0].QueryString" --output text)
+  if [[ -z $query || $query == None ]]; then
+    echo "::error::named query $name not found in workgroup $WORKGROUP" >&2
+    exit 1
+  fi
+  qid=$(aws athena start-query-execution --work-group "$WORKGROUP" --query-string "$query" \
+    --execution-parameters "'$MONTH'" --query QueryExecutionId --output text)
+  while :; do
+    state=$(aws athena get-query-execution --query-execution-id "$qid" \
+      --query QueryExecution.Status.State --output text)
+    case $state in
+    SUCCEEDED) break ;;
+    FAILED | CANCELLED)
+      echo "::error::Athena query $name ($qid) $state" >&2
+      exit 1
+      ;;
+    esac
+    sleep 5
+  done
+  aws athena get-query-results --query-execution-id "$qid" \
+    --query 'ResultSet.Rows[1].Data[0].VarCharValue' --output text
+}
+
+# The Athena tables (D55) read what the task wrote: their counts must equal
+# summary.json's.
+reconcile() {
+  local parsed games want_parsed want_games ok=1
+  parsed=$(athena_count zz-count-parsed)
+  games=$(athena_count zz-count-player-games)
+  want_parsed=$(jq -r .rows_read summary.json)
+  want_games=$(jq -r .rows_written summary.json)
+  {
+    echo "#### Athena reconciliation"
+    echo
+    echo "| table (month=$MONTH) | Athena count | summary.json | match |"
+    echo "| --- | --- | --- | --- |"
+    echo "| zz.parsed | $parsed | rows_read $want_parsed | $([[ $parsed == "$want_parsed" ]] && echo yes || echo NO) |"
+    echo "| zz.player_games | $games | rows_written $want_games | $([[ $games == "$want_games" ]] && echo yes || echo NO) |"
+    echo
+  } | tee -a "$SUMMARY"
+  [[ $parsed == "$want_parsed" ]] || ok=0
+  [[ $games == "$want_games" ]] || ok=0
+  if ((!ok)); then
+    echo "::error::Athena counts do not match summary.json (parsed $parsed vs $want_parsed, player_games $games vs $want_games)"
+    exit 1
+  fi
+  echo "Athena counts match: parsed=$parsed player_games=$games"
+}
+
+case ${1:-} in
+check) check ;;
+run)
+  check
+  find_bucket
+  [[ -n $TASK_ID ]] || start_task
+  wait_task
+  stage_counts
+  [[ -n $DAYS ]] || reconcile
+  ;;
+*)
+  echo "usage: run-spark.sh check|run" >&2
+  exit 2
+  ;;
+esac
