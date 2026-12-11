@@ -3,7 +3,7 @@ Last session: 2026-12-10, Z2-S3b Spark month job on Fargate (z2-s03b-spark-farga
 ## Phase & state
 Z2 in progress. The month Spark job now has a platform: Spark local mode on one Fargate task, zz-spark (D68-D70). It is built and tested locally; the apply, a 1-day smoke run and the full 2026-10 run are Ryan's, after merge.
 Z1: S1 [x] (PR #1)  S2 [x] (PR #3)  S3 [x] (PR #5)  plan approved [x]  Chess.com OAuth: denied 2026-12-05; Z3 needs a fallback design call
-Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [built, PR #18; apply and runs pending]  S4a [x] (PR #13)  S4b [built, PR #14; runs: see PR #17]  S5 holdout [ ]
+Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [built, PR #18; apply and runs pending]  S4a [x] (PR #13)  S4b [x] (PR #14; runs recorded in PR #17)  S5 holdout [ ]
 
 ## Done this session
 - spark/zugzwang/task.py: Fargate entry point. Fixed settings (local[4], 24g, 64 shuffle partitions, /scratch for spill and S3A buffers, s3a region and container credentials), refuses s3://, then month.main. sessions.session takes conf.
@@ -30,8 +30,8 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [built, PR 
 - S3A on Fargate: container credentials, the bucket via the gateway endpoint, the parent-key probes against the zz-spark policy, the default committer's copy-on-commit. Memory headroom at 24g of 30 GB; spill volume on 200 GiB; full-month run time against the 10 h cap; image pull time; the buildx push in the apply job.
 - The Fargate vCPU quota of 6 is the brief's figure, not read from the account.
 ## Open issues and questions
-- PR #17 (docs: 2026-10 Lambda engine runs) is open and also edits docs/STATUS.md and METRICS.md; whichever merges second needs a rebase.
-- spark/tests/test_task.py end-to-end test takes about a minute (1,000 bootstrap replicates in a fresh JVM). run-month.sh does not refuse while zz-spark runs (D68).
+- The engine month total (month_billed_gb_s_recorded) is derived from select.json and shards on S3, and a new check run overwrites check/shards, so an earlier check's billing (about 66 GB-s) is missing; 0.04% of the 160,000 cap, no fix (internal/enginerun/dispatch.go recordedGBs).
+- PR #17 merged (docs: 2026-10 Lambda engine runs). spark/tests/test_task.py end-to-end test takes about a minute (1,000 bootstrap replicates in a fresh JVM). run-month.sh does not refuse while zz-spark runs (D68).
 - No test covers TLS inside the engine image (engine/Dockerfile). internal/enginerun/dispatch.go invokeOnce: a failed invocation's billing is not stored for a rerun (D64).
 - internal/labels/replay.go replayMu: drop only after Go 1.25 and a corentings/chess fix (D61). AWS denies Glue CreateJob (case 179661965000557). Graviton waits for the provider (D52). A --days run replaces results/month=M/ (D53).
 - Month parse: no retry or resume (D50), bottleneck unmeasured (D49); cancelling run-month, run-glue or run-spark does not stop the AWS run. Monthly budget misses a slow burn (D38); /aws-glue/* logs have no retention.
