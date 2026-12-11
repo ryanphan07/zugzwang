@@ -17,11 +17,13 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [built, PR 
 - stopTimeout cannot cap run time (it is the SIGTERM grace on a StopTask; Fargate's maximum is 120 s). The cap is `timeout 10h` in the task definition's entry point. The runner waits up to 345 minutes, then leaves the task to its cap; task_id input as in run-month (D70).
 - s3a was not tested with the existing fakes: internal/s3sink/fakes3 is a Go test helper with no HEAD or multipart support. The test checks offline FileSystem resolution, not I/O (D69).
 - The task reuses the zz-parse security group (no new SG, so the plan stays as the brief listed). spark-task-check is not part of `make check` (it downloads the 640 MB SDK bundle once); it runs in CI as job spark-task.
+- The PR plan also updates aws_s3_object.glue_package in place: D52's archive_file zips every spark/zugzwang/*.py, and task.py and the sessions.py change alter it. Glue stays off (D57), so nothing runs it.
 - The role also allows GetObject on the bare keys results and tmp (S3A's parent probe), and run-spark.sh also refuses while another zz-spark task runs. plan.md's batch-lane line and draft resume bullet no longer say Glue.
 
 ## Checks
 - `make check`: exit 0; lint pass; go test -race: 281 passed, 0 failed (go test -json); spark-check: ruff pass, pytest 53 passed, 1 skipped (the S3A test).
 - `make spark-task-check`: 8 passed (77.11 s). `terraform fmt -check` and `validate` (infra/main): pass; infra/bootstrap unchanged. shellcheck (koalaman/shellcheck:stable, all .github/scripts): pass. run-spark.sh check: 2026-11, days 31, 0, a bad month and a bad task_id refused; wait_task parsed a stubbed describe-tasks (fake aws on PATH, no AWS call).
+- CI on PR #18 (runs 48741014409, 48741014396): go, spark, spark-task, engine, shellcheck, terraform check and plan pass. Plan: 8 to add (zz-spark repository and lifecycle, task definition, log group, two roles, two policies), 1 in place (glue_package), 0 to destroy.
 - Task image: 2.54GB content size, 5600397990 bytes uncompressed (METRICS.md, 2026-12-10). Fargate us-east-2 prices: price list publicationDate 2026-12-10T17:55:00Z (budget.md).
 
 ## Not verified
