@@ -5,7 +5,7 @@ import json
 import pytest
 
 from tests.test_sessions import SCHEMA, game
-from zugzwang import month
+from zugzwang import fs, month
 
 MONTH = "2026-10"
 PATTERN = ["1-0", "0-1", "0-1", "0-1", "1/2", "1-0", "0-1", "1-0"]  # baseline, H1 and H2 games
@@ -113,20 +113,18 @@ def test_full_run_writes_success_last_and_reruns_identically(spark, tmp_path):
     assert "loss_types" not in est  # D54: the family waits for the engine types
 
     first = {n: (out / n).read_text() for n in ("summary.json", "estimates.json")}
-    month.run(spark, MONTH, str(tmp_path), replicates=50, log=lambda _: None)
+    month.run(spark, MONTH, str(tmp_path), replicates=50, log=lambda _: None, overwrite=True)
     assert {n: (out / n).read_text() for n in first} == first
 
 
 def test_days_run_never_writes_or_prints_an_estimate(spark, tmp_path, capsys):
     write_month(spark, tmp_path)
-    out = results(tmp_path)
-    month.run(spark, MONTH, str(tmp_path), replicates=20, log=lambda _: None)
-    assert (out / "estimates.json").exists()
-
     assert month.main(["--month", MONTH, "--data", str(tmp_path), "--days", "1"], spark) == 0
     printed = capsys.readouterr().out
-    assert not (out / "estimates.json").exists()  # the full run's estimates do not survive a partial run
+    out = tmp_path / "results" / "smoke" / f"month={MONTH}" / "days=1"
+    assert not (out / "estimates.json").exists()  # a partial run writes no estimates
     assert (out / "_SUCCESS").exists()
+    assert not results(tmp_path).exists()  # the full-month prefix is untouched
     summary = json.loads((out / "summary.json").read_text())
     assert summary["days"] == 1
     assert summary["rows_read"] < summary["parquet_rows"]  # day 3's games are filtered out
@@ -151,3 +149,56 @@ def test_glue_arguments_are_ignored(spark, tmp_path):
     write_month(spark, tmp_path)
     assert month.main(glue_argv, spark) == 0
     assert month.main(["--JOB_NAME", "zz-month", "--month", "2026-11", "--data", str(tmp_path)], spark) == 1
+
+
+def snapshot(root):
+    return {str(p): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+def test_results_dir(tmp_path):
+    d = str(tmp_path)
+    assert month.results_dir(d, MONTH, None) == f"{d}/results/month={MONTH}"
+    assert month.results_dir(d, MONTH, 3) == f"{d}/results/smoke/month={MONTH}/days=3"
+    assert month.results_dir("s3a://b/", MONTH, 1) == f"s3a://b/results/smoke/month={MONTH}/days=1"
+
+
+def test_full_run_refuses_a_non_empty_prefix_unless_overwrite(spark, tmp_path):
+    write_month(spark, tmp_path)
+    run = lambda **kw: month.run(spark, MONTH, str(tmp_path), replicates=20, log=lambda _: None, **kw)  # noqa: E731
+    run()  # an empty prefix is fine
+    before = snapshot(results(tmp_path))
+    with pytest.raises(month.CheckFailed, match="--overwrite"):
+        run()
+    assert snapshot(results(tmp_path)) == before  # nothing deleted or rewritten
+    run(overwrite=True)
+    assert (results(tmp_path) / "_SUCCESS").exists()
+
+
+def test_only_temporary_counts_as_empty(spark, tmp_path):
+    write_month(spark, tmp_path)
+    tmp = results(tmp_path) / "player_games" / "_temporary" / "0"
+    tmp.mkdir(parents=True)
+    (tmp / "part-x").write_text("debris")
+    month.run(spark, MONTH, str(tmp_path), replicates=20, log=lambda _: None)
+    assert (results(tmp_path) / "_SUCCESS").exists()
+
+
+def test_days_run_leaves_a_full_month_byte_identical(spark, tmp_path):
+    write_month(spark, tmp_path)
+    month.run(spark, MONTH, str(tmp_path), replicates=20, log=lambda _: None)
+    before = snapshot(results(tmp_path))
+    for _ in range(2):  # a second days run replaces only its own prefix, no flag needed
+        month.run(spark, MONTH, str(tmp_path), days=1, replicates=20, log=lambda _: None)
+    assert snapshot(results(tmp_path)) == before
+    assert (tmp_path / "results" / "smoke" / f"month={MONTH}" / "days=1" / "_SUCCESS").exists()
+
+
+def test_overwrite_with_days_is_rejected(spark, tmp_path):
+    write_month(spark, tmp_path)
+    with pytest.raises(month.CheckFailed, match="full month only"):
+        month.run(spark, MONTH, str(tmp_path), days=1, overwrite=True, log=lambda _: None)
+    assert month.parse_args(["--month", MONTH, "--data", "d", "--overwrite"]).overwrite is True
+
+
+def test_has_output_missing_path_is_false(spark, tmp_path):
+    assert fs.has_output(spark, str(tmp_path / "nope")) is False

@@ -47,6 +47,22 @@ def delete(spark: SparkSession, path: str, recursive: bool = False) -> None:
     fs.delete(p, recursive)
 
 
+def has_output(spark: SparkSession, path: str, ignore: str = "_temporary") -> bool:
+    """True if any file under path has no `ignore` directory in its path; a missing path is False.
+
+    A prefix holding only the committer's _temporary debris counts as empty.
+    """
+    fs, p = _fs_and_path(spark, path)
+    if not fs.exists(p):
+        return False
+    files = fs.listFiles(p, True)
+    while files.hasNext():
+        parts = files.next().getPath().toString().split("/")
+        if ignore not in parts:
+            return True
+    return False
+
+
 def join(base: str, *parts: str) -> str:
     """Joins with '/', keeping a scheme such as s3:// intact (pathlib would fold the '//')."""
     return "/".join([base.rstrip("/"), *(x.strip("/") for x in parts)])

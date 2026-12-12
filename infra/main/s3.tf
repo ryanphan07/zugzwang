@@ -1,6 +1,7 @@
 # Two buckets (D38). Both: SSE-S3 encryption (free), public access blocked,
-# bucket-owner-enforced ownership, TLS only, versioning left off (every object
-# can be rebuilt from Lichess's files or from code in this repository).
+# bucket-owner-enforced ownership, TLS only. The data bucket is versioned (D72,
+# amends D38) so an overwrite or delete of results/ is recoverable for 7 days;
+# the glue bucket holds scratch that expires, so it stays unversioned.
 # S3 Standard in us-east-2: $0.023 per GB-month, $0.005 per 1,000 PUTs,
 # $0.0004 per 1,000 GETs; empty buckets cost $0.00 (docs/budget.md).
 
@@ -81,9 +82,18 @@ resource "aws_s3_bucket_policy" "this" {
   depends_on = [aws_s3_bucket_public_access_block.this]
 }
 
+resource "aws_s3_bucket_versioning" "data" {
+  bucket = aws_s3_bucket.this["data"].id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
 # Temporary prefixes expire so forgotten scratch output never accrues cost.
 resource "aws_s3_bucket_lifecycle_configuration" "data" {
   bucket = aws_s3_bucket.this["data"].id
+
+  depends_on = [aws_s3_bucket_versioning.data]
 
   rule {
     id     = "expire-tmp"
@@ -93,6 +103,29 @@ resource "aws_s3_bucket_lifecycle_configuration" "data" {
     }
     expiration {
       days = 7
+    }
+  }
+
+  rule {
+    id     = "expire-smoke-results"
+    status = "Enabled"
+    filter {
+      prefix = "results/smoke/"
+    }
+    expiration {
+      days = 14
+    }
+  }
+
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = 7
+    }
+    expiration {
+      expired_object_delete_marker = true
     }
   }
 

@@ -51,7 +51,7 @@ make engine-check    # real Stockfish on the fixture losses, twice; byte-identic
 zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket <zz-data-*> [-concurrency n]   # Lambda fan-out (D64); runs only from the run-engine workflow
 gh workflow run run-engine.yml -f mode=check|probe|sample -f month=YYYY-MM   # Ryan approves aws-apply; a rerun resumes from the S3 shards
 make spark-task-check   # the zz-spark Fargate image (spark/Dockerfile --target task): tests/test_task.py with no network, S3A required (D69)
-gh workflow run run-spark.yml -f month=YYYY-MM [-f days=n] [-f task_id=<id>]   # month Spark job on one Fargate task (D68-D70); Ryan approves aws-apply; never while run-month runs (6 vCPU quota); 10-hour cap
+gh workflow run run-spark.yml -f month=YYYY-MM [-f days=n | -f overwrite=true] [-f task_id=<id>]   # month Spark job on one Fargate task (D68-D71); days writes results/smoke/..., a full run refuses a non-empty results/month=M/ without overwrite; Ryan approves aws-apply; never while run-month runs (6 vCPU quota); 10-hour cap
 go test ./internal/... -update          # rewrite testdata/golden/ and testdata/parquet/fixtures/; every internal test package imports internal/testflag
 ```
 `make sample` and `make parse` read `.env` through `internal/config`; variables already set win.

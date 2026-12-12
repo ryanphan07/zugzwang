@@ -9,7 +9,7 @@ import pytest
 from py4j.protocol import Py4JJavaError
 
 from tests.conftest import REPO
-from tests.test_month import MONTH, results, write_month
+from tests.test_month import MONTH, write_month
 from zugzwang import fs, task
 
 
@@ -68,7 +68,7 @@ def test_entry_point_runs_a_days_run_with_the_task_settings(spark, tmp_path):
     settings = f"spark: master=local[4] driver_memory=24g shuffle_partitions=64 local_dir={scratch}/spark"
     assert settings in proc.stdout
     assert (scratch / "spark").is_dir()  # Spark's block manager lived on the scratch volume
-    out = results(tmp_path)
+    out = tmp_path / "results" / "smoke" / f"month={MONTH}" / "days=1"  # D71
     assert (out / "_SUCCESS").exists() and not (out / "estimates.json").exists()
     assert json.loads((out / "summary.json").read_text())["days"] == 1
     for word in ("estimate", "ci_low", "p_holm", "residual", "meaningful"):
