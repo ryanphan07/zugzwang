@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # Used by .github/workflows/run-spark.yml (D70).
-#   check: validate MONTH, DAYS and TASK_ID; refuse the holdout month (D23).
+#   check: validate MONTH, DAYS, OVERWRITE and TASK_ID; refuse the holdout month
+#          (D23) and overwrite=true together with days (D71).
 #   run:   refuse while a zz-parse or another zz-spark task runs (the 6 vCPU
 #          Fargate quota fits one 4-vCPU task, D68); start the zz-spark task
 #          (unless TASK_ID is set), poll it once a minute until it stops, and
 #          exit 1 unless the container exited 0. Then write summary.json's
 #          stage counts to the job summary and, for a full month, check the
 #          Athena tables' counts against them.
+# Where the task writes (D71): results/month=M/ for a full month, results/smoke/
+# month=M/days=N/ for a days run. find_bucket computes RESULTS by the same rule
+# as results_dir() in spark/zugzwang/month.py; keep the two identical. A full
+# run on a prefix that already holds output fails unless OVERWRITE=true, which
+# adds --overwrite to the task's command.
 # The spending cap is the task's own: `timeout` in the task definition's
 # entry point ends the job after MAX_HOURS. The runner's deadline only ends
 # the wait (GitHub stops hosted jobs at 6 hours); rerun with task_id to keep
@@ -41,6 +47,14 @@ check() {
       exit 1
     fi
   fi
+  if [[ ${OVERWRITE:-false} != true && ${OVERWRITE:-false} != false ]]; then
+    echo "::error::overwrite must be true or false"
+    exit 1
+  fi
+  if [[ ${OVERWRITE:-false} == true && -n $DAYS ]]; then
+    echo "::error::overwrite applies to a full month; a days run replaces only its own smoke prefix (D71)"
+    exit 1
+  fi
   if [[ -n $TASK_ID && ! $TASK_ID =~ ^[0-9a-f]{32}$ ]]; then
     echo "::error::task_id must be an ECS task ID (32 hex characters)"
     exit 1
@@ -73,7 +87,13 @@ find_bucket() {
     exit 1
   fi
   BUCKET=$name
-  RESULTS="s3://$BUCKET/results/month=$MONTH"
+  # Same rule as results_dir() in spark/zugzwang/month.py (D71).
+  if [[ -n $DAYS ]]; then
+    PREFIX="results/smoke/month=$MONTH/days=$DAYS"
+  else
+    PREFIX="results/month=$MONTH"
+  fi
+  RESULTS="s3://$BUCKET/$PREFIX"
 }
 
 # Prints how many tasks of a family are running or about to.
@@ -106,9 +126,9 @@ start_task() {
     echo "::error::could not find the public subnets and the zz-parse security group; has terraform.yml applied?"
     exit 1
   fi
-  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" '{containerOverrides: [{
+  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" --arg o "${OVERWRITE:-false}" '{containerOverrides: [{
     name: "spark",
-    command: (["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end))
+    command: (["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end) + (if $o == "true" then ["--overwrite"] else [] end))
   }]}')
   arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$FAMILY" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=ENABLED}" \
@@ -118,7 +138,7 @@ start_task() {
     exit 1
   fi
   TASK_ID=${arn##*/}
-  echo "started task $TASK_ID for month=$MONTH days=${DAYS:-all} (output prefix results/month=$MONTH/)"
+  echo "started task $TASK_ID for month=$MONTH days=${DAYS:-all} overwrite=${OVERWRITE:-false} (output prefix $PREFIX/)"
 }
 
 # Seconds since the epoch for an ISO timestamp from describe-tasks; empty for None.
@@ -172,7 +192,7 @@ wait_task() {
 }
 
 stage_counts() {
-  aws s3api head-object --bucket "$BUCKET" --key "results/month=$MONTH/_SUCCESS" >/dev/null || {
+  aws s3api head-object --bucket "$BUCKET" --key "$PREFIX/_SUCCESS" >/dev/null || {
     echo "::error::$RESULTS/_SUCCESS is missing after a successful run"
     exit 1
   }
