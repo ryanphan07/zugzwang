@@ -70,6 +70,9 @@ Fargate prices read 2026-12-10 from AWS's public price list for us-east-2 (https
 | Athena counts after a full month (the two named queries, D55) | main | $5 per TB scanned, 10 MB minimum per query | $0.0001 per full-month run (footers only), as in the Z2-S3 rows |
 | Total per run | | | at most $3.1525 + $0.05 + under $0.10 (S3) + under $0.05 (logs) + $0.0001 (Athena): under $3.36 at the 10-hour cap, paid from credits |
 
+## Created by Z2-S3c (infra/main s3.tf; D71, D72)
+No new resource has an hourly price. Versioning on zz-data-* adds S3 Standard storage ($0.023 per GB-month) only for noncurrent versions, which expire after 7 days: whatever the job overwrites or deletes, mostly the committer's `_temporary` copies and a rerun's replaced player_games. The Parquet size is not measured, so there is no dollar figure: the cost is the size of the replaced output x $0.023 x 7/30 per overwrite. Smoke output under results/smoke/ expires after 14 days. Credits pay for any Fargate rerun as the Z2-S3b rows say; a rerun is not a new line item.
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |

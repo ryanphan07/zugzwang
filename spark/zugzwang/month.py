@@ -1,10 +1,13 @@
 """One month of population games through the sessions job and the H1/H2 estimators (D53).
 
-    python -m zugzwang.month --month YYYY-MM --data <dir or s3://bucket> [--days n] [--holdout]
+    python -m zugzwang.month --month YYYY-MM --data <dir or s3://bucket> [--days n] [--overwrite] [--holdout]
 
 Reads <data>/parquet/month=M/ (the parser's output, D45) and writes
-<data>/results/month=M/: player_games/, summary.json (counts only),
-estimates.json (full month only) and _SUCCESS last. Every check runs before
+results_dir(): <data>/results/month=M/ for a full month (the prefix Athena
+reads) or <data>/results/smoke/month=M/days=N/ for a --days run (D71). It holds
+player_games/, summary.json (counts only), estimates.json (full month only)
+and _SUCCESS last. A full run refuses a prefix that already holds output unless
+--overwrite is given (D71). Every check runs before
 the step it guards; a failed check exits 1 and leaves no results/_SUCCESS.
 stdout carries counts, durations and paths, never a residual or an estimate.
 On AWS Glue the script spark/glue_month.py calls main(); Glue's own arguments
@@ -44,6 +47,16 @@ def guard(month: str, data: str, holdout: bool) -> None:
         raise CheckFailed("refusing a personal-data path: personal history never feeds an estimator (D41)")
     if month == HOLDOUT_MONTH and not holdout:
         raise CheckFailed(f"{HOLDOUT_MONTH} is the holdout month (D23); it needs --holdout")
+
+
+def results_dir(data: str, month: str, days: int | None) -> str:
+    """Where a run writes (D71). Keep in step with RESULTS in .github/scripts/run-spark.sh.
+
+    Athena reads results/month=M/ only, so a --days run never touches or feeds it.
+    """
+    if days is None:
+        return fs.join(data, "results", f"month={month}")
+    return fs.join(data, "results", "smoke", f"month={month}", f"days={days}")
 
 
 def days_in(month: str) -> int:
@@ -88,13 +101,18 @@ def run(
     holdout: bool = False,
     replicates: int = estimate.REPLICATES,
     log=print,
+    overwrite: bool = False,
 ) -> dict:
     """Runs the month and returns summary.json's content; raises CheckFailed on any failed check."""
     guard(month, data, holdout)
     if days is not None and not 1 <= days <= days_in(month) - 1:
         raise CheckFailed(f"days must be 1-{days_in(month) - 1} for {month}, got {days}")
     src = fs.join(data, "parquet", f"month={month}")
-    dst = fs.join(data, "results", f"month={month}")
+    if overwrite and days is not None:
+        raise CheckFailed(
+            "--overwrite applies to a full month only; a --days run replaces its own smoke prefix"
+        )
+    dst = results_dir(data, month, days)
     timings: dict[str, float] = {}
 
     if not fs.exists(spark, fs.join(src, SUCCESS)):
@@ -114,6 +132,9 @@ def run(
         raise CheckFailed(f"Parquet has {parquet_rows} rows but the parse wrote {counts['rows_written']}")
     if days is not None:
         df = _days_filter(df, month, days)
+
+    if days is None and not overwrite and fs.has_output(spark, dst):
+        raise CheckFailed(f"{dst} already holds output; pass --overwrite to replace a full month (D71)")
 
     # Mark the month incomplete before touching anything under it.
     for name in (SUCCESS, "summary.json", "estimates.json"):
@@ -154,6 +175,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--month", required=True, help="YYYY-MM")
     p.add_argument("--data", required=True, help="directory or s3://bucket holding parquet/ and results/")
     p.add_argument("--days", type=int, default=None, help="first n days only: counts, timings, no estimates")
+    p.add_argument("--overwrite", action="store_true", help="replace an existing full-month output (D71)")
     p.add_argument("--holdout", action="store_true", help="allow the holdout month (Z2-S5 only)")
     # Glue passes its own arguments (--JOB_NAME, --TempDir, ...); they are not ours.
     args, _ = p.parse_known_args(argv)
@@ -168,7 +190,7 @@ def main(argv: list[str] | None = None, spark: SparkSession | None = None) -> in
         spark = sessions.session(driver_memory=None, master=None)
         spark.sparkContext.setLogLevel("WARN")
     try:
-        run(spark, args.month, args.data, args.days, args.holdout)
+        run(spark, args.month, args.data, args.days, args.holdout, overwrite=args.overwrite)
     except CheckFailed as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

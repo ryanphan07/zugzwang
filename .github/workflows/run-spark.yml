@@ -3,7 +3,9 @@ name: Run month on Spark (Fargate)
 # D70. Starts one ECS Fargate task, zz-spark, that runs the month Spark job
 # (spark/zugzwang/month.py) in Spark local mode (D68): it reads
 # s3://zz-data-*/parquet/month=<MONTH>/ and writes results/month=<MONTH>/,
-# which the Athena tables read (D55). The script waits for the task, fails
+# which the Athena tables read (D55); a days run writes results/smoke/month=
+# <MONTH>/days=<N>/ instead, and a full run refuses a prefix that already
+# holds output unless overwrite is true (D71). The script waits for the task, fails
 # unless it exited 0, shows the stage counts and, for a full month, checks the
 # Athena counts. Builds nothing: the image and task definition come from
 # terraform.yml's apply. Every run waits for Ryan's approval of aws-apply.
@@ -25,6 +27,11 @@ on:
         required: false
         type: string
         default: ""
+      overwrite:
+        description: "Replace an existing full-month output (whole month only; refused with days)."
+        required: false
+        type: boolean
+        default: false
       task_id:
         description: "Advanced: wait for this already-running zz-spark task ID instead of starting one."
         required: false
@@ -55,6 +62,7 @@ jobs:
         env:
           MONTH: ${{ inputs.month }}
           DAYS: ${{ inputs.days }}
+          OVERWRITE: ${{ inputs.overwrite }}
           TASK_ID: ${{ inputs.task_id }}
         run: bash .github/scripts/run-spark.sh check
       - name: Require bootstrap outputs
@@ -76,6 +84,7 @@ jobs:
         env:
           MONTH: ${{ inputs.month }}
           DAYS: ${{ inputs.days }}
+          OVERWRITE: ${{ inputs.overwrite }}
           TASK_ID: ${{ inputs.task_id }}
           APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/run-spark.sh" run
