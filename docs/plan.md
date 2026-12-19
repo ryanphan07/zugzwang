@@ -5,7 +5,7 @@ The full planning doc lives in Ryan's job-search plan (Project 3: Zugzwang tab).
 ## What it does
 - **Measures tilt at scale.** Spark over Lichess's open game database asks whether players score below their rating-expected result after a losing streak or an instant requeue.
 - **Finds which losses tilt.** Losses are typed as blunder, time trouble, cheeky opening or trap, humiliation, or plain (D14), and the next game after each type is compared with the next game after a plain loss.
-- **Builds personal profiles** from a signed-in player's full Chess.com and Lichess history, shrunk toward their cohort's curve when they have few games.
+- **Builds personal profiles** from a signed-in player's full Lichess history (and the owner's Chess.com history, D78), shrunk toward their cohort's curve when they have few games.
 - **Nudges between games** on the live page and through ntfy when a player's own data says the next game will likely go badly (D10, D13).
 - **Publishes the findings** on a public page.
 
@@ -13,8 +13,8 @@ The full planning doc lives in Ryan's job-search plan (Project 3: Zugzwang tab).
 | Part | Lichess | Chess.com |
 | --- | --- | --- |
 | Population research | Monthly CC0 PGN files from database.lichess.org; Hugging Face Parquet copy as a count cross-check | None (no bulk database) |
-| Personal history | After sign-in (OAuth with PKCE) | Public monthly archives; other players need Chess.com OAuth sign-in (application denied 2026-12-05; Z3 needs a fallback design call) |
-| Live nudges | Per-player event stream | Only if the Z3 delay test passes (D11) |
+| Personal history | After sign-in (OAuth with PKCE) | Public monthly archives of the owner's account only, on the owner's profile (D78); no Chess.com sign-in (application denied 2026-12-05) |
+| Live nudges | Per-player event stream | The owner's games only, if the Z3 delay test passes; otherwise reports after a session (D11, D78) |
 
 Ryan's accounts (the only real accounts a session may read): Chess.com `idkanamechess`, Lichess `BobbyFisher12`.
 
@@ -40,11 +40,11 @@ Gate: parser counts match exactly; plan committed before any full-month run. Rya
 Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).
 
 ### Z3 — The live lane (about 4 sessions; 1 h)
-1. Sign-in and profiles (Lichess now, Chess.com after approval), history imports, shrunk personal profiles.
-2. Stream: ingestor, Kafka, session tracker, notifier (page + ntfy); crash test (no nudge lost or sent twice).
-3. Chess.com delay test with a rule set in advance (most games within 2 minutes → live nudges).
+1. Sign-in and profiles: Lichess sign-in for everyone, history imports, personal profiles that shrink toward the cohort curves once those exist; the owner's profile also shows their Chess.com history (D78-D80).
+2. Stream: ingestor, Kafka, session tracker (internal/tilt's rules, D80), notifier (page + ntfy); crash test (no nudge lost or sent twice).
+3. Chess.com delay test on the owner's account with a rule set in advance (most games within 2 minutes → live nudges for the owner's Chess.com games, otherwise reports after a session, D78).
 4. Deploy on one EC2 host behind CloudFront; Grafana; alarms; rebuild test; runbook.
-Gate: game-end-to-nudge latency recorded; Chess.com delay measured; from-scratch rebuild passes. Ryan: sign in on both sites, one Lichess session with nudges (45 min), a few Chess.com games (10 min), confirm the alarm email.
+Gate: game-end-to-nudge latency recorded; Chess.com delay measured; from-scratch rebuild passes. Ryan: sign in with Lichess, one Lichess session with nudges (45 min), a few Chess.com games (10 min), confirm the alarm email.
 
 ### Z4 — Load, launch and write-up (about 3 sessions; 30 min)
 1. Replay a real month through Kafka at rising speeds until lag grows; k6 against targets set in advance; one pprof fix.

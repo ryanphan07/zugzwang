@@ -39,6 +39,7 @@ const usage = `usage:
   zugzwang reconcile -in DIR -month YYYY-MM
   zugzwang label -in DIR -out DIR [-workers n] [-limit n] [-site chesscom|lichess]
   zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket zz-data-... [-concurrency n]
+  zugzwang serve     (the site; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
   zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
 
 var errUsage = errors.New(usage)
@@ -76,6 +77,11 @@ func run(ctx context.Context, args []string) error {
 		return runLabel(ctx, args[1:])
 	case "engine-run":
 		return runEngineRun(ctx, args[1:])
+	case "serve":
+		if len(args) > 1 {
+			return errUsage
+		}
+		return runServe(ctx)
 	case "lambda":
 		return runLambda(ctx)
 	}

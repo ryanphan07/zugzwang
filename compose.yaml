@@ -1,0 +1,22 @@
+# Local services for `make serve` and the database tests (D79). The password is
+# for this machine only: the port is bound to 127.0.0.1.
+name: zugzwang
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: zugzwang
+      POSTGRES_PASSWORD: zugzwang
+      POSTGRES_DB: zugzwang
+    ports:
+      - "127.0.0.1:5440:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      # -h: the image's init phase answers on the socket before the real server is up.
+      test: ["CMD", "pg_isready", "-U", "zugzwang", "-h", "127.0.0.1"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+volumes:
+  postgres:

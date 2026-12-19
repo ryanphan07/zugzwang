@@ -1,6 +1,6 @@
 # Zugzwang
 
-When should you stop playing chess for the night? Zugzwang measures whether tilt is real across Lichess's open game database, finds which kinds of losses tilt players (blunders, time trouble, cheeky openings and traps, opponents who drag out a won game), and gives signed-in Chess.com and Lichess players a personal tilt profile and a nudge between games.
+When should you stop playing chess for the night? Zugzwang measures whether tilt is real across Lichess's open game database, finds which kinds of losses tilt players (blunders, time trouble, cheeky openings and traps, opponents who drag out a won game), and gives players who sign in with Lichess a personal tilt profile and a nudge between games.
 
 **Status:** early build (phase Z2: AWS foundation). See [docs/plan.md](docs/plan.md) for the plan and [docs/STATUS.md](docs/STATUS.md) for where things stand. Results will appear in [METRICS.md](METRICS.md).
 
@@ -27,6 +27,22 @@ make spark-local IN=data/personal/chesscom/parquet OUT=data/personal/chesscom/sp
 make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per day vs Lichess's Hugging Face copy
 ```
 `make my-history` reads only the two configured accounts, one request at a time, and writes Parquet under `data/personal/<site>/parquet` (git-ignored); opponents appear only as salted hashes. Rerunning it fetches only the Chess.com archive list and the current month, and gives the same Parquet. `make reconcile` reads Parquet footers and date statistics from Hugging Face with range requests (at most 200 MB) and exits non-zero if any day's counts differ.
+
+### Run the site
+Sign-in with Lichess, history import and personal profiles run locally against Postgres in Docker; nothing is deployed yet. Set `ZZ_CONTACT_EMAIL` and `ZZ_PLAYER_SALT` in `.env` as above, add a token key, and start it:
+```
+echo "ZZ_TOKEN_KEY=$(openssl rand -base64 32)" >> .env
+make serve         # starts Postgres (127.0.0.1:5440), then the site on http://localhost:8080
+docker compose down        # stops Postgres; add -v to delete its data
+```
+| Variable | Default | What it is |
+| --- | --- | --- |
+| `ZZ_TOKEN_KEY` | none; `serve` refuses to start | 32 bytes, base64: encrypts stored Lichess tokens |
+| `ZZ_DATABASE_URL` | the Postgres in `compose.yaml` | where accounts, games and profiles live |
+| `ZZ_BASE_URL` | `http://localhost:8080` | the address you open; the OAuth redirect is under it |
+| `ZZ_LISTEN` | `:8080` | the address the server binds |
+
+Only you can see your profile, and "Sign out and delete my data" removes every row and revokes the token. The profile of the account in `ZZ_LICHESS_USER` also shows the Chess.com account in `ZZ_CHESSCOM_USER`; no other profile shows Chess.com games. The session rules are the research job's, ported to Go and checked against it game by game ([D78-D80](docs/decisions.md)).
 
 ## Infrastructure
 AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, and an ECS cluster for the month parse) that CI plans on every pull request. Nothing is applied until Ryan runs the bootstrap and approves the `aws-apply` environment; priced resources are listed in [docs/budget.md](docs/budget.md).

@@ -1,0 +1,7 @@
+{{define "content"}}
+<h1>How do you score after a loss?</h1>
+<p>Zugzwang compares your rated bullet and blitz results with what the ratings predicted, after losing streaks and after quick rematches.</p>
+{{if .SignedIn}}<p><a class="button" href="/profile">Open your profile</a></p>
+{{else}}<p><a class="button" href="/auth/login">Sign in with Lichess</a></p>
+<p class="quiet">Signing in imports your rated Lichess games. Only you can see your profile, and you can delete everything from it at any time.</p>{{end}}
+{{end}}

@@ -1,8 +1,10 @@
 package config
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/ryanphan07/zugzwang/internal/testflag" // defines -update
@@ -18,7 +20,8 @@ func unset(t *testing.T, keys ...string) {
 }
 
 func TestLoad(t *testing.T) {
-	unset(t, "ZZ_CONTACT_EMAIL", "ZZ_DATA_DIR", "ZZ_PLAYER_SALT", "ZZ_STOCKFISH_PATH", "ZZ_DATA_BUCKET")
+	unset(t, "ZZ_CONTACT_EMAIL", "ZZ_DATA_DIR", "ZZ_PLAYER_SALT", "ZZ_STOCKFISH_PATH", "ZZ_DATA_BUCKET",
+		"ZZ_CHESSCOM_USER", "ZZ_LICHESS_USER", "ZZ_DATABASE_URL", "ZZ_TOKEN_KEY", "ZZ_BASE_URL", "ZZ_LISTEN")
 	path := filepath.Join(t.TempDir(), "env")
 	body := "# comment\n\nZZ_CONTACT_EMAIL=\"dev@zugzwang.test\"\nexport ZZ_PLAYER_SALT = from-file\nZZ_STOCKFISH_PATH=/usr/local/bin/stockfish\nnot a setting\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -29,7 +32,8 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{ContactEmail: "dev@zugzwang.test", DataDir: "./data", PlayerSalt: "from-file", StockfishPath: "/usr/local/bin/stockfish"}
+	want := Config{ContactEmail: "dev@zugzwang.test", DataDir: "./data", PlayerSalt: "from-file", StockfishPath: "/usr/local/bin/stockfish",
+		DatabaseURL: localDatabaseURL, BaseURL: "http://localhost:8080", Listen: ":8080"}
 	if c != want {
 		t.Errorf("Load() = %+v, want %+v", c, want)
 	}
@@ -89,5 +93,28 @@ func TestRequireDataBucket(t *testing.T) {
 	}
 	if err := (Config{DataBucket: "zz-data-abc"}).RequireDataBucket(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestRequireServeSettings(t *testing.T) {
+	good := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	for value, ok := range map[string]bool{
+		good: true, "": false, "change-me": false, base64.StdEncoding.EncodeToString(make([]byte, 16)): false,
+	} {
+		key, err := Config{TokenKey: value}.RequireTokenKey()
+		if (err == nil) != ok || (ok && len(key) != 32) {
+			t.Errorf("a %d-character key gave %d bytes, %v; want ok %t", len(value), len(key), err, ok)
+		}
+		if err != nil && value != "" && strings.Contains(err.Error(), value) {
+			t.Error("the error echoes the key")
+		}
+	}
+	for value, ok := range map[string]bool{
+		"http://localhost:8080": true, "https://zugzwang.example": true,
+		"": false, "localhost:8080": false, "ftp://host": false, "https://host/path": false, "https://": false,
+	} {
+		if err := (Config{BaseURL: value}).RequireBaseURL(); (err == nil) != ok {
+			t.Errorf("RequireBaseURL(%q) = %v, want ok %t", value, err, ok)
+		}
 	}
 }

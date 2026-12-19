@@ -3,12 +3,17 @@ package config
 
 import (
 	"bufio"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"strings"
 )
+
+// localDatabaseURL is compose.yaml's Postgres, reachable from this machine only.
+const localDatabaseURL = "postgres://zugzwang:zugzwang@127.0.0.1:5440/zugzwang?sslmode=disable"
 
 // Config holds the settings the CLI needs. Each command validates the ones it uses.
 type Config struct {
@@ -19,6 +24,10 @@ type Config struct {
 	LichessUser   string // ZZ_LICHESS_USER, the only Lichess account read (D10)
 	StockfishPath string // ZZ_STOCKFISH_PATH, the engine binary the labeler runs (D59)
 	DataBucket    string // ZZ_DATA_BUCKET, the zz-data-* bucket the Lambda handler reads parts from (D63)
+	DatabaseURL   string // ZZ_DATABASE_URL, the Postgres serve uses (D79)
+	TokenKey      string // ZZ_TOKEN_KEY, base64 of the 32-byte key that encrypts Lichess tokens (D79)
+	BaseURL       string // ZZ_BASE_URL, the address players open; the OAuth redirect is under it
+	Listen        string // ZZ_LISTEN, the address serve binds
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -35,9 +44,22 @@ func Load(envFile string) (Config, error) {
 		LichessUser:   os.Getenv("ZZ_LICHESS_USER"),
 		StockfishPath: os.Getenv("ZZ_STOCKFISH_PATH"),
 		DataBucket:    os.Getenv("ZZ_DATA_BUCKET"),
+		DatabaseURL:   os.Getenv("ZZ_DATABASE_URL"),
+		TokenKey:      os.Getenv("ZZ_TOKEN_KEY"),
+		BaseURL:       strings.TrimRight(os.Getenv("ZZ_BASE_URL"), "/"),
+		Listen:        os.Getenv("ZZ_LISTEN"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"
+	}
+	if c.DatabaseURL == "" {
+		c.DatabaseURL = localDatabaseURL
+	}
+	if c.BaseURL == "" {
+		c.BaseURL = "http://localhost:8080"
+	}
+	if c.Listen == "" {
+		c.Listen = ":8080"
 	}
 	return c, nil
 }
@@ -70,6 +92,25 @@ func (c Config) RequireDataBucket() error {
 func (c Config) RequireStockfishPath() error {
 	if c.StockfishPath == "" {
 		return errors.New("ZZ_STOCKFISH_PATH is unset; set it in .env, or run the labeler with make label (the engine image sets it)")
+	}
+	return nil
+}
+
+// RequireTokenKey decodes the key that encrypts stored tokens. The error never echoes the value.
+func (c Config) RequireTokenKey() ([]byte, error) {
+	key, err := base64.StdEncoding.DecodeString(c.TokenKey)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("ZZ_TOKEN_KEY is unset or not 32 bytes of base64; add one to .env with: openssl rand -base64 32")
+	}
+	return key, nil
+}
+
+// RequireBaseURL accepts only a bare http or https origin, because cookies and
+// the OAuth redirect are built from it.
+func (c Config) RequireBaseURL() error {
+	u, err := url.Parse(c.BaseURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" {
+		return errors.New("ZZ_BASE_URL must be http(s)://host[:port] with no path")
 	}
 	return nil
 }

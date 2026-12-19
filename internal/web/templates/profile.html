@@ -1,0 +1,29 @@
+{{define "content"}}
+<h1>Your profile</h1>
+<p>Signed in as <strong>{{.Data.Player}}</strong>. Each number is your average score minus the score your rating predicted: 0 is exactly as predicted, +0.050 is five points per hundred games above it. The range is a 95% interval.</p>
+{{if .Data.Active}}<p class="notice" role="status">{{.Data.Progress}} This page refreshes by itself.</p>{{end}}
+{{range .Data.Sections}}
+<section>
+<h2>{{.Title}} <span class="quiet">{{.Account}}</span></h2>
+{{if .Error}}<p class="notice">{{.Error}} <a href="/auth/login">Sign in again</a></p>{{end}}
+{{if .Computed}}<p class="quiet">Updated {{.Computed}}.</p>
+{{range .Speeds}}
+<h3>{{.Name}} <span class="quiet">{{.Games}} games</span></h3>
+{{if .PersonalOnly}}<p class="quiet">personal only; cohort curves arrive after the holdout confirmation</p>{{end}}
+{{range .Tables}}
+<div class="scroll"><table>
+<thead><tr><th scope="col">{{.Heading}}</th><th scope="col" class="num">Games</th><th scope="col" class="num">Against expected</th><th scope="col" class="num">95% interval</th><th scope="col">Based on</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr><th scope="row">{{.Label}}</th><td class="num">{{.Games}}</td><td class="num">{{.Value}}</td><td class="num">{{.Interval}}</td><td>{{if .Personal}}personal only{{else}}you and your cohort{{end}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{end}}
+{{if .Overlap}}<p class="quiet">{{.Overlap}} games that overlapped another of your games are left out of the second table.</p>{{end}}
+{{end}}
+{{else if not $.Data.Active}}{{if not .Error}}<p>No import has finished yet. <a href="/auth/login">Sign in again</a> to start one.</p>{{end}}{{end}}
+</section>
+{{end}}
+<form method="post" action="/account/delete">
+<button type="submit">Sign out and delete my data</button>
+</form>
+{{end}}

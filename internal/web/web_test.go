@@ -1,0 +1,355 @@
+package web
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/ryanphan07/zugzwang/internal/auth"
+	"github.com/ryanphan07/zugzwang/internal/importer"
+	"github.com/ryanphan07/zugzwang/internal/importer/importertest"
+	"github.com/ryanphan07/zugzwang/internal/sources"
+	"github.com/ryanphan07/zugzwang/internal/store/storetest"
+	"github.com/ryanphan07/zugzwang/internal/testflag"
+)
+
+const (
+	me          = importertest.Player
+	affiliation = "Zugzwang is not affiliated with Chess.com or Lichess."
+	code        = "liu_test-code"
+)
+
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// world is the whole site on a test server, a browser, and a fake Lichess that
+// replays the documented token, account and revoke responses.
+type world struct {
+	t       *testing.T
+	url     string
+	browser *http.Client
+	db      *pgx.Conn
+	sites   *importertest.Sites
+	logs    *logBuffer
+
+	mu        sync.Mutex
+	challenge string // code_challenge of the last authorize request
+	issued    []string
+	revoked   []string
+	noRevoke  bool
+}
+
+func newWorld(t *testing.T, owner string) *world {
+	t.Helper()
+	w := &world{t: t, sites: importertest.New(t), logs: &logBuffer{}}
+	w.sites.Override = w.lichess
+	db, conn := storetest.New(t)
+	w.db = conn
+
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+	sealer, err := auth.NewSealer(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var handler http.Handler
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { handler.ServeHTTP(rw, r) }))
+	w.url = srv.URL
+	client := sources.New("dev@zugzwang.test").WithSleep(func(context.Context, time.Duration) error { return nil })
+	opts := importer.Options{
+		Store: db, Client: client, DataDir: t.TempDir(), Salt: testflag.Salt, Owner: owner, OwnerChessCom: me,
+		LichessURL: w.sites.URL, ChessComURL: w.sites.URL,
+		Now: func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	im := importer.New(ctx, opts)
+	done := make(chan error, 1)
+	go func() { done <- im.Run() }()
+	t.Cleanup(func() {
+		srv.Close()
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+		slog.SetDefault(old)
+	})
+	handler, err = New(Options{
+		Store: db, Importer: im, Sealer: sealer, BaseURL: srv.URL, Lichess: auth.NewLichess(w.sites.URL, srv.URL, client),
+		Cookies: &auth.Cookies{Sealer: sealer, Now: time.Now}, IsOwner: opts.IsOwner, OwnerChessCom: me,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.browser = w.newBrowser()
+	return w
+}
+
+func (w *world) newBrowser() *http.Client {
+	jar, _ := cookiejar.New(nil)
+	return &http.Client{Jar: jar}
+}
+
+func (w *world) lichess(rw http.ResponseWriter, r *http.Request) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	switch r.Method + " " + r.URL.Path {
+	case "GET /oauth": // the player approves
+		q := r.URL.Query()
+		w.challenge = q.Get("code_challenge")
+		http.Redirect(rw, r, q.Get("redirect_uri")+"?"+url.Values{"code": {code}, "state": {q.Get("state")}}.Encode(), http.StatusSeeOther)
+	case "POST /api/token":
+		sum := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
+		if r.PostFormValue("code") != code || base64.RawURLEncoding.EncodeToString(sum[:]) != w.challenge {
+			rw.WriteHeader(http.StatusBadRequest)
+			return true
+		}
+		token := "lio_secret-" + string(rune('a'+len(w.issued)))
+		w.issued = append(w.issued, token)
+		rw.Header().Set("Content-Type", "application/json")
+		io.WriteString(rw, `{"token_type":"Bearer","access_token":"`+token+`","expires_in":31536000}`)
+	case "GET /api/account":
+		io.WriteString(rw, `{"id":"`+me+`","username":"ZZFX_me"}`)
+	case "DELETE /api/token":
+		if w.noRevoke {
+			rw.WriteHeader(http.StatusInternalServerError)
+			return true
+		}
+		w.revoked = append(w.revoked, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		rw.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
+}
+
+func (w *world) body(resp *http.Response, err error) (int, string) {
+	w.t.Helper()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	page := string(data)
+	if !strings.Contains(page, affiliation) {
+		w.t.Errorf("%s has no affiliation line", resp.Request.URL.Path)
+	}
+	return resp.StatusCode, page
+}
+
+func (w *world) get(path string) (int, string) {
+	w.t.Helper()
+	return w.body(w.browser.Get(w.url + path))
+}
+
+// profile reloads the page, as the refresh tag does, until the import is done.
+func (w *world) profile() string {
+	w.t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		status, page := w.get("/profile")
+		if status != http.StatusOK {
+			w.t.Fatalf("profile = %d", status)
+		}
+		if !strings.Contains(page, `http-equiv="refresh"`) {
+			return page
+		}
+	}
+	w.t.Fatal("the import did not finish")
+	return ""
+}
+
+func (w *world) count(table string) (n int) {
+	w.t.Helper()
+	if err := w.db.QueryRow(context.Background(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+func TestSignInProfileAndDelete(t *testing.T) {
+	w := newWorld(t, "ZZFX_Me") // the owner
+	if status, page := w.get("/"); status != http.StatusOK || !strings.Contains(page, "Sign in with Lichess") {
+		t.Fatalf("home = %d", status)
+	}
+	w.get("/auth/login") // the browser follows Lichess's redirect back and on to the profile
+	first := w.profile()
+	for _, want := range []string{"<h2>Lichess ", "<h2>Chess.com ", "Bullet", "Blitz", "personal only; cohort curves arrive after the holdout confirmation"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("the owner's profile lacks %q", want)
+		}
+	}
+	for _, r := range []string{"UltraBullet", "<script", "tilted"} {
+		if strings.Contains(first, r) {
+			t.Errorf("the profile contains %q", r)
+		}
+	}
+	var sealed []byte
+	if err := w.db.QueryRow(context.Background(), "SELECT sealed FROM tokens").Scan(&sealed); err != nil || bytes.Contains(sealed, []byte("lio_")) {
+		t.Errorf("the stored token is readable (%v)", err)
+	}
+	games := w.count("games")
+
+	// A second sign-in adds no rows and revokes the token it replaced.
+	w.get("/auth/login")
+	w.profile()
+	if n := w.count("games"); n != games || games == 0 {
+		t.Errorf("games went from %d to %d rows", games, n)
+	}
+	if len(w.revoked) != 1 || w.revoked[0] != w.issued[0] {
+		t.Errorf("revoked %d tokens after a second sign-in, want the first", len(w.revoked))
+	}
+
+	status, page := w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusOK || !strings.Contains(page, "was revoked") {
+		t.Errorf("delete = %d\n%s", status, page)
+	}
+	if len(w.revoked) != 2 || w.revoked[1] != w.issued[1] {
+		t.Errorf("delete revoked %d tokens in all, want both", len(w.revoked))
+	}
+	for _, table := range []string{"users", "sessions", "tokens", "games", "profiles"} {
+		if n := w.count(table); n != 0 {
+			t.Errorf("%s has %d rows after delete", table, n)
+		}
+	}
+	if _, page := w.get("/profile"); !strings.Contains(page, "Sign in with Lichess") {
+		t.Error("the profile opens after delete")
+	}
+
+	logs := w.logs.String()
+	if !strings.Contains(logs, "import finished") {
+		t.Fatal("the logger was not captured")
+	}
+	for _, secret := range append([]string{code, "zzfx", "ZZFX", w.challenge}, w.issued...) {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log contains %q", secret)
+		}
+	}
+}
+
+func TestOnlyTheOwnerSeesChessCom(t *testing.T) {
+	w := newWorld(t, "someone_else")
+	w.get("/auth/login")
+	pages := map[string]string{"/profile": w.profile()}
+	for _, path := range []string{"/", "/about", "/nothing-here"} {
+		_, pages[path] = w.get(path)
+	}
+	for path, page := range pages {
+		if rest := strings.Replace(page, affiliation, "", 1); strings.Contains(rest, "Chess.com") || strings.Contains(rest, "chesscom") {
+			t.Errorf("%s mentions Chess.com to a player who is not the owner", path)
+		}
+	}
+	if !strings.Contains(pages["/profile"], "<h2>Lichess ") {
+		t.Error("the Lichess section is missing")
+	}
+}
+
+func TestCallbackRefusals(t *testing.T) {
+	w := newWorld(t, "")
+	noFollow := func(c *http.Client) *http.Client {
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return c
+	}
+	w.browser = noFollow(w.browser)
+	resp, err := w.browser.Get(w.url + "/auth/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	to, err := resp.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := url.Values{"code": {code}, "state": {to.Query().Get("state")}}.Encode()
+
+	stranger := noFollow(w.newBrowser()) // has the link but not the cookie
+	if status, _ := w.body(stranger.Get(w.url + auth.CallbackPath + "?" + good)); status != http.StatusBadRequest {
+		t.Errorf("another browser's callback = %d, want 400", status)
+	}
+	if status, _ := w.get(auth.CallbackPath + "?code=" + code + "&state=wrong"); status != http.StatusBadRequest {
+		t.Errorf("a wrong state = %d, want 400", status)
+	}
+	if status, _ := w.get(auth.CallbackPath + "?" + good); status != http.StatusBadRequest {
+		t.Errorf("the login cookie was good for a second callback: %d", status)
+	}
+	if paths := w.sites.Paths(); len(paths) != 0 {
+		t.Errorf("a refused callback still called Lichess: %v", paths)
+	}
+
+	resp, err = w.browser.Get(w.url + "/auth/login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	to, _ = resp.Location()
+	denied := url.Values{"error": {"access_denied"}, "state": {to.Query().Get("state")}}.Encode()
+	if status, page := w.get(auth.CallbackPath + "?" + denied); status != http.StatusOK || !strings.Contains(page, "cancelled") {
+		t.Errorf("a refused approval = %d", status)
+	}
+	if w.count("users") != 0 {
+		t.Error("a refused sign-in stored a user")
+	}
+}
+
+func TestDeleteSurvivesAFailedRevokeAndChecksOrigin(t *testing.T) {
+	w := newWorld(t, "")
+	w.get("/auth/login")
+	w.profile()
+
+	req, _ := http.NewRequest(http.MethodPost, w.url+"/account/delete", nil)
+	req.Header.Set("Origin", "http://localhost:9999")
+	if status, _ := w.body(w.browser.Do(req)); status != http.StatusForbidden || w.count("users") != 1 {
+		t.Errorf("another origin's post = %d with %d users left", status, w.count("users"))
+	}
+
+	w.mu.Lock()
+	w.noRevoke = true
+	w.mu.Unlock()
+	status, page := w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusOK || !strings.Contains(page, "did not confirm") || w.count("users") != 0 {
+		t.Errorf("delete with a failed revoke = %d with %d users left", status, w.count("users"))
+	}
+}
+
+// With a cohort curve in place the same stored cells are shown shrunk.
+func TestCohortCurveReplacesPersonalOnly(t *testing.T) {
+	w := newWorld(t, "")
+	w.get("/auth/login")
+	w.profile()
+	if _, err := w.db.Exec(context.Background(), `INSERT INTO cohort_curves SELECT speed_class, dimension, band, -0.042, 0 FROM profiles`); err != nil {
+		t.Fatal(err)
+	}
+	_, page := w.get("/profile")
+	if strings.Contains(page, "personal only") || strings.Count(page, ">\u22120.042<") != 14 {
+		t.Errorf("want all 14 cells at mu (tau2 = 0) and none personal:\n%s", page)
+	}
+}
