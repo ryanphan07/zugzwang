@@ -63,6 +63,19 @@ def has_output(spark: SparkSession, path: str, ignore: str = "_temporary") -> bo
     return False
 
 
+def list_parts(spark: SparkSession, path: str) -> list[str]:
+    """The part-*.parquet files directly under a directory, sorted.
+
+    Reading these instead of the directory keeps S3A from a HEAD on the bare directory
+    key, which a role allowed only <prefix>/* may be refused (infra/main/iam.tf).
+    """
+    fs, p = _fs_and_path(spark, path)
+    files = (s.getPath() for s in fs.listStatus(p))
+    return sorted(
+        f.toString() for f in files if f.getName().startswith("part-") and f.getName().endswith(".parquet")
+    )
+
+
 def join(base: str, *parts: str) -> str:
     """Joins with '/', keeping a scheme such as s3:// intact (pathlib would fold the '//')."""
     return "/".join([base.rstrip("/"), *(x.strip("/") for x in parts)])

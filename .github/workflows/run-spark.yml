@@ -7,7 +7,9 @@ name: Run month on Spark (Fargate)
 # <MONTH>/days=<N>/ instead, and a full run refuses a prefix that already
 # holds output unless overwrite is true (D71). The script waits for the task, fails
 # unless it exited 0, shows the stage counts and, for a full month, checks the
-# Athena counts. Builds nothing: the image and task definition come from
+# Athena counts. job=family (D73) runs the loss-type family instead, on the
+# month's finished output and the engine sample's labels, and shows its result
+# next to H1 and H2. Builds nothing: the image and task definition come from
 # terraform.yml's apply. Every run waits for Ryan's approval of aws-apply.
 #
 # Never alongside run-month: the account's Fargate quota is 6 vCPU and each
@@ -22,13 +24,19 @@ on:
         description: "Parsed month, YYYY-MM. The holdout month 2026-11 is refused (D23)."
         required: true
         type: string
+      job:
+        description: "month: sessions, H1 and H2. family: the loss-type family on the engine labels (D73; whole month only)."
+        required: false
+        type: choice
+        options: [month, family]
+        default: month
       days:
         description: "First n days only (counts and timings, no estimates); blank runs the whole month."
         required: false
         type: string
         default: ""
       overwrite:
-        description: "Replace an existing full-month output (whole month only; refused with days)."
+        description: "Replace the job's existing full-month output (whole month only; refused with days)."
         required: false
         type: boolean
         default: false
@@ -61,6 +69,7 @@ jobs:
       - name: Check inputs
         env:
           MONTH: ${{ inputs.month }}
+          JOB: ${{ inputs.job }}
           DAYS: ${{ inputs.days }}
           OVERWRITE: ${{ inputs.overwrite }}
           TASK_ID: ${{ inputs.task_id }}
@@ -83,6 +92,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           MONTH: ${{ inputs.month }}
+          JOB: ${{ inputs.job }}
           DAYS: ${{ inputs.days }}
           OVERWRITE: ${{ inputs.overwrite }}
           TASK_ID: ${{ inputs.task_id }}

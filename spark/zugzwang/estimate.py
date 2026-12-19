@@ -16,7 +16,7 @@ Z1 runs these on synthetic data only; no estimate on real data before Z2.
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
@@ -52,6 +52,12 @@ class Result:
     p_holm: float | None = None  # set for the primary and loss-type families
     reject: bool | None = None  # Holm-adjusted p <= ALPHA
     meaningful: bool | None = None  # reject and |estimate| >= EFFECT_FLOOR
+
+
+@dataclass(frozen=True)
+class FamilyResult(Result):
+    estimable: bool = True  # both groups have an evaluated game (D75)
+    dropped_replicates: int = 0  # bootstrap replicates where either group drew no game
 
 
 def poisson_weight(player_key: Column, replicate: Column) -> Column:
@@ -143,32 +149,24 @@ def holm(pvalues: Sequence[float]) -> list[float]:
     return adjusted
 
 
-def _with_holm(results: list[Result]) -> list[Result]:
-    adjusted = holm([r.p for r in results])
+def _with_holm[R: Result](results: list[R], pvalues: Sequence[float] | None = None) -> list[R]:
+    """Sets p_holm, reject and meaningful; pvalues replaces the results' own p in the adjustment."""
+    adjusted = holm([r.p for r in results] if pvalues is None else pvalues)
     out = []
     for r, adj in zip(results, adjusted, strict=True):
         reject = adj <= ALPHA
-        out.append(
-            Result(
-                **{
-                    **r.__dict__,
-                    "p_holm": adj,
-                    "reject": reject,
-                    "meaningful": reject and abs(r.estimate) >= EFFECT_FLOOR,
-                }
-            )
-        )
+        meaningful = reject and abs(r.estimate) >= EFFECT_FLOOR
+        out.append(replace(r, p_holm=adj, reject=reject, meaningful=meaningful))
     return out
 
 
-def estimate(
-    games: DataFrame,
-    replicates: int = REPLICATES,
-    loss_types: Sequence[str] = ENGINE_FREE_LOSS_TYPES,
-) -> dict[str, list[Result]]:
-    """Returns "primary" (H1, H2; Holm over 2), "loss_types" (each type minus plain; Holm over
-    the types given) and "secondary" (per-player means and breakdowns; unadjusted, exploratory)."""
-    sums = _player_sums(_groups(deviations(games), loss_types)).cache()
+def _bootstrap(grouped: DataFrame, replicates: int) -> tuple[dict, list[dict]]:
+    """Point totals {group: (s, n, players)} and, per replicate, the reweighted {group: (s, n)}.
+
+    grouped has one row (player_key, group, dev) per game and group. Players are the
+    resampling unit: every group in a replicate uses the same weight for a player (D30).
+    """
+    sums = _player_sums(grouped).cache()
     totals = {
         r["group"]: (float(r["s"]), r["n"], r["players"])
         for r in sums.groupBy("group")
@@ -179,7 +177,7 @@ def estimate(
     weights = (
         sums.select("player_key")
         .distinct()
-        .crossJoin(games.sparkSession.range(replicates).withColumnRenamed("id", "replicate"))
+        .crossJoin(grouped.sparkSession.range(replicates).withColumnRenamed("id", "replicate"))
         .withColumn("w", poisson_weight(F.col("player_key"), F.col("replicate")))
     )
     boot = (
@@ -189,38 +187,85 @@ def estimate(
         .collect()
     )
     sums.unpersist()
-    reps: dict[int, dict[str, tuple[float, float]]] = {r: {} for r in range(replicates)}
+    reps: list[dict[str, tuple[float, float]]] = [{} for _ in range(replicates)]
     for row in boot:
         reps[row["replicate"]][row["group"]] = (float(row["s"]), row["n"])
+    return totals, reps
 
-    def mean(table: dict, group: str) -> float:
-        s, n = table.get(group, (0.0, 0))[:2]
-        return s / n if n else float("nan")
+
+def _mean(table: dict, group: str) -> float:
+    s, n = table.get(group, (0.0, 0))[:2]
+    return s / n if n else float("nan")
+
+
+def _minus_plain(table: dict, loss_type: str) -> float:
+    return _mean(table, f"after:{loss_type}") - _mean(table, "after:plain")
+
+
+def estimate(
+    games: DataFrame,
+    replicates: int = REPLICATES,
+    loss_types: Sequence[str] = ENGINE_FREE_LOSS_TYPES,
+) -> dict[str, list[Result]]:
+    """Returns "primary" (H1, H2; Holm over 2), "loss_types" (each type minus plain; Holm over
+    the types given) and "secondary" (per-player means and breakdowns; unadjusted, exploratory)."""
+    totals, reps = _bootstrap(_groups(deviations(games), loss_types), replicates)
 
     def stat(name: str, f: Callable[[dict], float], groups: list[str]) -> Result | None:
         if any(g not in totals for g in groups):
             return None
         games_n = sum(totals[g.removeprefix("pp:")][1] for g in groups)
         players = max(totals[g][2] for g in groups)
-        return _summarize(name, f(totals), [f(reps[r]) for r in range(replicates)], games_n, players)
+        return _summarize(name, f(totals), [f(r) for r in reps], games_n, players)
 
-    primary = [stat(h, lambda t, h=h: mean(t, h), [h]) for h in ("h1", "h2")]
+    primary = [stat(h, lambda t, h=h: _mean(t, h), [h]) for h in ("h1", "h2")]
     types = [
         stat(
             f"{t}_vs_plain",
-            lambda tb, t=t: mean(tb, f"after:{t}") - mean(tb, "after:plain"),
+            lambda tb, t=t: _minus_plain(tb, t),
             [f"after:{t}", "after:plain"],
         )
         for t in loss_types
     ]
     secondary = [
-        stat(g, lambda t, g=g: mean(t, g), [g]) for g in sorted(totals) if g.startswith(("pp:", "h1|", "h2|"))
+        stat(g, lambda t, g=g: _mean(t, g), [g])
+        for g in sorted(totals)
+        if g.startswith(("pp:", "h1|", "h2|"))
     ]
     return {
         "primary": _with_holm([r for r in primary if r is not None]),
         "loss_types": _with_holm([r for r in types if r is not None]),
         "secondary": [r for r in secondary if r is not None],
     }
+
+
+def family(evaluated: DataFrame, replicates: int = REPLICATES) -> list[FamilyResult]:
+    """The pre-registered loss-type family: each of LOSS_TYPES minus plain, Holm over all four (D67, D75).
+
+    evaluated has one row per evaluated game: player_key, dev (deviations()), and types, the
+    merged loss types of the sampled loss before it (empty for plain). A comparison with an
+    empty group is not estimable: NaN statistics, and p = 1 in Holm so the family stays at 4.
+    """
+    labels = [F.when(F.size("types") == 0, F.lit("after:plain"))]
+    labels += [F.when(F.array_contains("types", t), F.lit(f"after:{t}")) for t in LOSS_TYPES]
+    grouped = evaluated.select(
+        "player_key", "dev", F.explode(F.filter(F.array(*labels), lambda x: x.isNotNull())).alias("group")
+    )
+    totals, reps = _bootstrap(grouped, replicates)
+    nan = float("nan")
+    results = []
+    for t in LOSS_TYPES:
+        groups = [totals[g] for g in (f"after:{t}", "after:plain") if g in totals]
+        games_n, players = sum(g[1] for g in groups), max((g[2] for g in groups), default=0)
+        name = f"{t}_vs_plain"
+        if len(groups) < 2:
+            results.append(FamilyResult(name, nan, nan, nan, nan, nan, games_n, players, estimable=False))
+            continue
+        diffs = [_minus_plain(r, t) for r in reps]
+        r = _summarize(name, _minus_plain(totals, t), diffs, games_n, players)
+        results.append(FamilyResult(**r.__dict__, dropped_replicates=sum(math.isnan(d) for d in diffs)))
+    # A p-value that does not exist (an empty group, or a zero standard error) enters Holm as 1.
+    return _with_holm(results, [1.0 if math.isnan(r.p) else r.p for r in results])
 
 
 def confirmed(discovery: Result, holdout: Result) -> bool:
