@@ -43,3 +43,15 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go dispatcher on a GitHub Actions runner, AWS Lambda container image with Stockfish 19 at depth 18, S3 shards and stored selection for resume, billed GB-s taken from Lambda REPORT lines.
 **Measured:** METRICS.md rows "Engine on Lambda, check run" and "probe run" dated 2026-12-10, and "sample run" dated 2026-12-11: labelled, skipped, select and label billed GB-s, mean seconds and GB-s per labelled loss, p95 and p99 seconds, cold starts, max memory used; check golden labels; probe n_sample; sample shards, shard size K, month_billed_gb_s_recorded.
 **Unverified:** blunder and humiliation rate on the sample (not read yet); the labels join.
+
+## 2026-12-11 — z2-s03b-spark-fargate
+**Built:** The month Spark job (sessions, rating-expected scores, H1/H2 treated sets) runs in Spark local mode on one ECS Fargate task, started from a run-spark workflow behind an approval; the first full 2026-10 run wrote results and Athena tables over them.
+**How:** PySpark local mode, Docker (spark/Dockerfile task stage) with hadoop-aws, ECS Fargate, S3, Athena, GitHub Actions dispatch workflow with an approval environment, Terraform (D68-D70, replaces the blocked Glue job, D57).
+**Measured:** METRICS.md rows dated 2026-12-11 "Spark month job 2026-10 full month" (player-game rows, players, sessions, h1 treated, h2 treated, overlap excluded, rules-infraction losses excluded) and "Athena zz.parsed" / "zz.player_games" 2026-10 full month (run 48808123282).
+**Unverified:** [run time and vCPU-hours of the first run: no row; the later rerun has them]; that output of run 48808123282 was lost to run-spark #3 (see METRICS.md).
+
+## 2026-12-13 — z2-s03c-spark-prefix
+**Built:** Day-limited Spark runs write to a separate results/smoke/ prefix, a full run refuses a non-empty results/month=M/ unless overwrite is set, and the data bucket is versioned (D71, D72); the full 2026-10 month was rerun and its counts matched the first run.
+**How:** Python (PySpark task entrypoint), Terraform (S3 versioning), GitHub Actions workflow inputs, ECS Fargate, Athena.
+**Measured:** METRICS.md rows dated 2026-12-13: "Spark month job 2026-10 full month" rows (parse, sessions, speed-class, h1/h2, overlap), "Athena zz.parsed" / "zz.player_games", "Spark task 2026-10 full month: run time, s" and "vCPU-hours", "Rerun vs run 48808123282: stage counts differing", "Spark task 2026-10 days=1 smoke: run time, s" and "vCPU-hours".
+**Unverified:** [cost in dollars: not measured]; the S4c join to engine labels.
