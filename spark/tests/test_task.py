@@ -9,7 +9,8 @@ import pytest
 from py4j.protocol import Py4JJavaError
 
 from tests.conftest import REPO
-from tests.test_month import MONTH, write_month
+from tests.test_family import small
+from tests.test_month import MONTH, results, write_month
 from zugzwang import fs, task
 
 
@@ -73,6 +74,35 @@ def test_entry_point_runs_a_days_run_with_the_task_settings(spark, tmp_path):
     assert json.loads((out / "summary.json").read_text())["days"] == 1
     for word in ("estimate", "ci_low", "p_holm", "residual", "meaningful"):
         assert word not in proc.stdout
+
+
+def test_job_family_runs_the_family_with_the_same_settings(spark, tmp_path):
+    """--job family reaches family.main in a session with the month job's settings (D70, D73)."""
+    small().write(spark, tmp_path)
+    scratch = tmp_path / "scratch"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AWS_", "ZZ_"))}
+    env["ZZ_SPARK_LOCAL_DIR"] = str(scratch)
+    argv = ["--job", "family", "--month", MONTH, "--data", str(tmp_path)]
+    proc = subprocess.run(
+        [sys.executable, "-m", "zugzwang.task", *argv],
+        cwd=REPO / "spark",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    settings = f"spark: master=local[4] driver_memory=24g shuffle_partitions=64 local_dir={scratch}/spark"
+    assert settings in proc.stdout
+    out = json.loads((results(tmp_path) / "loss_type_family.json").read_text())
+    assert out["funnel"]["evaluated"] == 6 and (results(tmp_path) / "_FAMILY_SUCCESS").exists()
+    assert "_vs_plain" not in proc.stdout
+
+
+@pytest.mark.parametrize("extra", [["--job", "other"], ["--job", "family", "--days", "1"]])
+def test_bad_job_arguments_are_refused_before_spark_starts(extra):
+    with pytest.raises(SystemExit):
+        task.main([*extra, "--month", MONTH, "--data", "/tmp/data"], {})
 
 
 def test_s3a_paths_resolve_to_the_s3a_filesystem(spark):
