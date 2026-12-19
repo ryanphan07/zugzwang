@@ -2,12 +2,12 @@
 
 When should you stop playing chess for the night? Zugzwang measures whether tilt is real across Lichess's open game database, finds which kinds of losses tilt players (blunders, time trouble, cheeky openings and traps, opponents who drag out a won game), and gives players who sign in with Lichess a personal tilt profile and a nudge between games.
 
-**Status:** early build (phase Z2: AWS foundation). See [docs/plan.md](docs/plan.md) for the plan and [docs/STATUS.md](docs/STATUS.md) for where things stand. Results will appear in [METRICS.md](METRICS.md).
+**Status:** phase Z2 (AWS). Z1 is done (parser, analysis plan, local PySpark, history readers). Z2 S1-S4b are done (Terraform foundation, month parse on ECS Fargate, Spark month job on Fargate, engine labels on Lambda); S4c, joining engine labels to the month analysis, is next. Z3 has started: Lichess sign-in and personal profiles run locally; Kafka and nudges are not built. See [docs/plan.md](docs/plan.md) for the plan and [docs/STATUS.md](docs/STATUS.md) for where things stand. Results will appear in [METRICS.md](METRICS.md).
 
 Zugzwang is not affiliated with Chess.com or Lichess.
 
 ## Planned architecture
-- **Batch lane:** a Go parser turns Lichess's monthly PGN files into Parquet on S3; Stockfish on AWS Lambda checks sampled losses; PySpark on AWS Glue builds sessions, rating-expected scores and tilt curves.
+- **Batch lane:** a Go parser turns Lichess's monthly PGN files into Parquet on S3; Stockfish on AWS Lambda checks sampled losses; PySpark in Spark local mode on one ECS Fargate task (Glue is blocked for this account, D57; D68-D70) builds sessions, rating-expected scores and tilt curves.
 - **Live lane:** signed-in players' games flow through Kafka to a Go session tracker, which nudges them between games on a live page and through ntfy.
 - Everything runs on AWS through Terraform, on the free plan.
 
