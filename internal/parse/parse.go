@@ -235,11 +235,15 @@ func writeStats(outDir string, st Stats) error {
 	return os.Rename(temp, filepath.Join(outDir, StatsFile))
 }
 
+// ErrNoGames means the input held no games at all. For a monthly file that is a
+// broken download (D27); a player with no rated games looks the same.
+var ErrNoGames = errors.New("read 0 games")
+
 // checkErrors fails a run that read no games, or whose parse errors exceed the
 // allowed share of games read: both mean the input or the parser is broken.
 func checkErrors(st Stats, maxShare float64) error {
 	if st.GamesRead == 0 {
-		return errors.New("read 0 games")
+		return ErrNoGames
 	}
 	if share := float64(st.ParseErrors) / float64(st.GamesRead); share > maxShare {
 		return fmt.Errorf("%d of %d games failed to parse, more than the allowed share %g", st.ParseErrors, st.GamesRead, maxShare)

@@ -1,4 +1,4 @@
-.PHONY: lint test check build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check
+.PHONY: lint test check postgres serve tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check
 
 DAYS ?= 3
 
@@ -9,8 +9,19 @@ lint:
 test:
 	go test -race ./...
 
-# The commit gate covers Go and Python (D31).
-check: lint test spark-check
+# The commit gate covers Go and Python (D31). The store, importer and web tests
+# need a real Postgres: check starts the compose one, and each test makes and
+# drops its own database there. Plain `make test` skips them without the URL.
+check: export ZZ_TEST_DATABASE_URL ?= postgres://zugzwang:zugzwang@127.0.0.1:5440/zugzwang?sslmode=disable
+check: lint postgres test spark-check
+
+# Local Postgres (compose.yaml), listening on 127.0.0.1:5440 only.
+postgres:
+	docker compose up -d --wait postgres
+
+# The site on ZZ_LISTEN (D78-D80). Reads .env; needs ZZ_TOKEN_KEY.
+serve: postgres
+	go run ./cmd/zugzwang serve
 
 build:
 	go build -o bin/zugzwang ./cmd/zugzwang
@@ -46,6 +57,12 @@ spark-image:
 spark-check: spark-image
 	$(SPARK_RUN) -v "$(CURDIR)":/repo:ro -w /repo/spark $(SPARK_IMAGE) \
 		sh -c 'ruff check --no-cache . && ruff format --no-cache --check . && python -m pytest -q'
+
+# Rewrites testdata/golden/tilt_sessions.json from sessions.py (D80). Run it
+# after `go test ./internal/tilt -update` or a change to the session rules.
+tilt-golden: spark-image
+	$(SPARK_RUN) -e ZZ_WRITE_TILT_GOLDEN=1 -v "$(CURDIR)":/repo:ro -v "$(CURDIR)/testdata/golden":/repo/testdata/golden -w /repo/spark $(SPARK_IMAGE) \
+		sh -c "python -m pytest -q -p no:cacheprovider tests/test_tilt_golden.py; s=\$$?; chown $$(id -u):$$(id -g) /repo/testdata/golden/tilt_sessions.json; exit \$$s"
 
 # The Fargate image (D69): spark-image plus the S3A jars and the code. The
 # check runs test_task.py in it with no network, requiring the S3A connector.

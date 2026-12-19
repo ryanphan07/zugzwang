@@ -1,0 +1,319 @@
+// Package web is the site: Lichess sign-in, the signed-in player's own profile
+// and an about page, as server-rendered Go templates (D12, D78-D80). There is no
+// route that takes a username, so nobody can open another player's profile (D10).
+package web
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"errors"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/ryanphan07/zugzwang/internal/auth"
+	"github.com/ryanphan07/zugzwang/internal/history"
+	"github.com/ryanphan07/zugzwang/internal/importer"
+	"github.com/ryanphan07/zugzwang/internal/store"
+)
+
+//go:embed templates/*.html static/style.css
+var files embed.FS
+
+const (
+	signInWait = 45 * time.Second // all of sign-in's Lichess calls; an import may hold the request slot
+	revokeWait = 30 * time.Second
+)
+
+// Options are the parts the site is made of.
+type Options struct {
+	Store    *store.Store
+	Importer *importer.Importer
+	Lichess  *auth.Lichess
+	Cookies  *auth.Cookies
+	Sealer   *auth.Sealer
+	BaseURL  string // ZZ_BASE_URL
+	// IsOwner reports the one account whose profile has a Chess.com section, and
+	// OwnerChessCom is that section's account (D78).
+	IsOwner       func(lichessID string) bool
+	OwnerChessCom string
+}
+
+type site struct {
+	Options
+	pages map[string]*template.Template
+}
+
+// New returns the site's handler.
+func New(o Options) (http.Handler, error) {
+	s := &site{Options: o, pages: map[string]*template.Template{}}
+	for _, name := range []string{"home", "profile", "about", "message"} {
+		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
+		if err != nil {
+			return nil, err
+		}
+		s.pages[name] = t
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("GET /about", s.about)
+	mux.HandleFunc("GET /profile", s.profile)
+	mux.HandleFunc("GET /auth/login", s.login)
+	mux.HandleFunc("GET "+auth.CallbackPath, s.callback)
+	mux.HandleFunc("POST /account/delete", s.deleteAccount)
+	mux.Handle("GET /static/", http.FileServerFS(files))
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		s.message(w, http.StatusNotFound, "Page not found", "There is nothing at this address.")
+	})
+	return logged(secured(mux)), nil
+}
+
+// page is what every template gets; the layout reads the first three.
+type page struct {
+	Title    string
+	SignedIn bool
+	Refresh  bool // reload every few seconds while an import runs
+	Data     any
+}
+
+// render builds the page in memory first, so a template error is a clean 500.
+func (s *site) render(w http.ResponseWriter, status int, name string, p page) {
+	var buf bytes.Buffer
+	if err := s.pages[name].ExecuteTemplate(&buf, "layout", p); err != nil {
+		slog.Error("render page", "page", name, "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	w.Write(buf.Bytes())
+}
+
+func (s *site) message(w http.ResponseWriter, status int, title, text string) {
+	s.render(w, status, "message", page{Title: title, Data: text})
+}
+
+// broken answers a failure on our side. Store errors hold no player data.
+func (s *site) broken(w http.ResponseWriter, what string, err error) {
+	slog.Error(what, "error", err)
+	s.message(w, http.StatusInternalServerError, "Something went wrong", "That did not work. Please try again in a moment.")
+}
+
+// user returns the signed-in player's Lichess ID, or "".
+func (s *site) user(r *http.Request) (string, error) {
+	hash := s.Cookies.Session(r)
+	if hash == nil {
+		return "", nil
+	}
+	id, err := s.Store.SessionUser(r.Context(), hash)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	return id, err
+}
+
+func (s *site) home(w http.ResponseWriter, r *http.Request) {
+	user, err := s.user(r)
+	if err != nil {
+		s.broken(w, "read session", err)
+		return
+	}
+	s.render(w, http.StatusOK, "home", page{Title: "Zugzwang", SignedIn: user != ""})
+}
+
+func (s *site) about(w http.ResponseWriter, r *http.Request) {
+	user, err := s.user(r)
+	if err != nil {
+		s.broken(w, "read session", err)
+		return
+	}
+	s.render(w, http.StatusOK, "about", page{Title: "About Zugzwang", SignedIn: user != ""})
+}
+
+func (s *site) login(w http.ResponseWriter, r *http.Request) {
+	state, verifier, url := s.Lichess.Begin()
+	if err := s.Cookies.StartLogin(w, state, verifier); err != nil {
+		s.broken(w, "start sign-in", err)
+		return
+	}
+	http.Redirect(w, r, url, http.StatusSeeOther)
+}
+
+func (s *site) callback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	verifier, err := s.Cookies.FinishLogin(w, r, q.Get("state"))
+	if err != nil {
+		s.message(w, http.StatusBadRequest, "Sign-in expired", "This sign-in link is old or belongs to another browser. Please start again from the home page.")
+		return
+	}
+	if q.Get("error") != "" || q.Get("code") == "" {
+		s.message(w, http.StatusOK, "Sign-in cancelled", "Lichess did not grant access, so nothing was stored.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), signInWait)
+	defer cancel()
+	token, err := s.Lichess.Exchange(ctx, q.Get("code"), verifier)
+	if err != nil {
+		s.signInFailed(w, err)
+		return
+	}
+	user, err := s.Lichess.AccountID(ctx, token)
+	if err != nil {
+		s.revoke(r.Context(), []string{token})
+		s.signInFailed(w, err)
+		return
+	}
+	hash, expires := s.Cookies.StartSession(w)
+	replaced, err := s.Store.SignIn(ctx, user, s.Sealer.Seal([]byte(token), user), hash, expires)
+	if err != nil {
+		s.Cookies.EndSession(w)
+		s.revoke(r.Context(), []string{token})
+		s.broken(w, "store sign-in", err)
+		return
+	}
+	// A second sign-in gets a new token; the one it replaces would otherwise stay
+	// valid at Lichess with no row left to revoke it from.
+	if old, err := s.Sealer.Open(replaced, user); err == nil && string(old) != token {
+		s.revoke(r.Context(), []string{string(old)})
+	}
+	if !s.Importer.Start(user) {
+		s.message(w, http.StatusServiceUnavailable, "Many imports are waiting", "You are signed in, but the import queue is full. Please sign in again later to import your games.")
+		return
+	}
+	slog.Info("signed in")
+	http.Redirect(w, r, "/profile", http.StatusSeeOther)
+}
+
+func (s *site) signInFailed(w http.ResponseWriter, err error) {
+	slog.Warn("sign-in failed", "error", err)
+	if errors.Is(err, auth.ErrBusy) {
+		s.message(w, http.StatusServiceUnavailable, "Lichess is busy", "Zugzwang sends Lichess one request at a time, and another import is using it. Please try again in a few minutes.")
+		return
+	}
+	s.message(w, http.StatusBadGateway, "Sign-in did not finish", "Lichess did not confirm the sign-in. Please try again.")
+}
+
+// revoke ends tokens at Lichess even if the browser has gone away, and reports
+// whether every one is now dead.
+func (s *site) revoke(ctx context.Context, tokens []string) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeWait)
+	defer cancel()
+	ok := true
+	for _, t := range tokens {
+		if err := s.Lichess.Revoke(ctx, t); err != nil {
+			slog.Warn("revoke token", "error", err)
+			ok = false
+		}
+	}
+	return ok
+}
+
+// deleteAccount is "Sign out and delete my data": stop the import, revoke the
+// token, delete every row, drop the cookie. The rows go even if Lichess does not
+// answer; the page then says the token is still listed there.
+func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	// SameSite=Lax already keeps other sites' posts signed out. This also stops
+	// another port on the same host, which counts as the same site.
+	if o := r.Header.Get("Origin"); o != "" && o != s.BaseURL {
+		s.message(w, http.StatusForbidden, "Request refused", "This request did not come from Zugzwang.")
+		return
+	}
+	user, err := s.user(r)
+	if err != nil {
+		s.broken(w, "read session", err)
+		return
+	}
+	if user == "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.Importer.Cancel(user) // also frees the request slot the revoke needs
+	ctx := context.WithoutCancel(r.Context())
+	revoked := false
+	if sealed, err := s.Store.Token(ctx, user); err == nil {
+		if token, err := s.Sealer.Open(sealed, user); err == nil {
+			revoked = s.revoke(ctx, []string{string(token)})
+		}
+	}
+	if err := s.Store.DeleteUser(ctx, user); err != nil {
+		s.broken(w, "delete user", err)
+		return
+	}
+	s.Cookies.EndSession(w)
+	slog.Info("account deleted", "token_revoked", revoked)
+	text := "Your games, profile and sign-in were deleted, and Zugzwang's access to your Lichess account was revoked."
+	if !revoked {
+		text = "Your games, profile and sign-in were deleted. Lichess did not confirm that access was revoked, so please remove Zugzwang under Preferences, API access tokens, on lichess.org."
+	}
+	s.message(w, http.StatusOK, "Signed out", text)
+}
+
+func (s *site) profile(w http.ResponseWriter, r *http.Request) {
+	user, err := s.user(r)
+	if err != nil {
+		s.broken(w, "read session", err)
+		return
+	}
+	if user == "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	curves, err := s.Store.CohortCurves(r.Context())
+	if err != nil {
+		s.broken(w, "read profile", err)
+		return
+	}
+	status := s.Importer.Status(user)
+	view := profileView{Player: user, Active: status.Active(), Progress: progress(status)}
+	sites := []section{{Site: history.SiteLichess, Title: "Lichess", Account: user}}
+	if s.IsOwner(user) { // D78: the only place a Chess.com account appears
+		sites = append(sites, section{Site: history.SiteChessCom, Title: "Chess.com", Account: s.OwnerChessCom})
+	}
+	for _, sec := range sites {
+		cells, computed, err := s.Store.Profile(r.Context(), user, sec.Site)
+		if err != nil {
+			s.broken(w, "read profile", err)
+			return
+		}
+		sec.Error = status.Err[sec.Site]
+		sec.fill(cells, computed, curves)
+		view.Sections = append(view.Sections, sec)
+	}
+	s.render(w, http.StatusOK, "profile", page{Title: "Your profile", SignedIn: true, Refresh: view.Active, Data: view})
+}
+
+// secured sets the headers every response carries. The policy allows this site's
+// own stylesheet and forms and nothing else: no scripts at all.
+func secured(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin") // the callback URL holds the code
+		next.ServeHTTP(w, r)
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// logged writes one line per request with the route's pattern, never the URL:
+// the callback's query holds the authorization code, and a path can hold anything.
+func logged(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{w, http.StatusOK}
+		next.ServeHTTP(sw, r)
+		slog.Info("request", "route", r.Pattern, "status", sw.status, "duration", time.Since(start).Round(time.Millisecond))
+	})
+}

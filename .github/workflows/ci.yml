@@ -16,6 +16,20 @@ jobs:
       - run: shellcheck .github/scripts/*.sh
   go:
     runs-on: ubuntu-latest
+    # The database tests run against a real Postgres (D79), the version compose.yaml pins.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: zugzwang
+          POSTGRES_PASSWORD: zugzwang
+          POSTGRES_DB: zugzwang
+        ports:
+          - 5440:5432
+        options: >-
+          --health-cmd "pg_isready -U zugzwang -h 127.0.0.1" --health-interval 1s --health-timeout 3s --health-retries 60
+    env:
+      ZZ_TEST_DATABASE_URL: postgres://zugzwang:zugzwang@127.0.0.1:5440/zugzwang?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

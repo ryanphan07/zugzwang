@@ -28,6 +28,10 @@ type Client struct {
 	userAgent string
 	slot      chan struct{} // holds one token while a request or its body is open
 	sleep     func(context.Context, time.Duration) error
+	// limited is set by a 429 and cleared once a 60 s wait has finished. Only the
+	// slot's holder touches it. A request cancelled mid-wait leaves it set, so the
+	// next request waits instead of following the 429 too soon.
+	limited bool
 }
 
 // New returns a client whose User-Agent names the project and the contact email.
@@ -79,6 +83,11 @@ func (c *Client) do(ctx context.Context, url string, hdr http.Header, want int) 
 		return nil, ctx.Err()
 	}
 	resp, err := c.get(ctx, url, hdr, want)
+	return c.hold(resp, err)
+}
+
+// hold keeps the slot until the response body is closed, or frees it on an error.
+func (c *Client) hold(resp *http.Response, err error) (*http.Response, error) {
 	if err != nil {
 		<-c.slot
 		return nil, err
@@ -87,7 +96,55 @@ func (c *Client) do(ctx context.Context, url string, hdr http.Header, want int) 
 	return resp, nil
 }
 
+// wait sleeps 60 s if the last response was a 429 nobody has waited out yet.
+func (c *Client) wait(ctx context.Context) error {
+	if !c.limited {
+		return nil
+	}
+	if err := c.sleep(ctx, rateLimitWait); err != nil {
+		return err
+	}
+	c.limited = false
+	return nil
+}
+
+// RoundTrip makes Client an http.RoundTripper, so golang.org/x/oauth2 and the
+// account calls (D79) share the one slot, the User-Agent and the 429 pause with
+// the imports. It sends req once: a 429 goes back to the caller, because a
+// person is waiting on the page, and the next request waits the 60 s. The slot
+// is held until the response body is closed.
+func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx := req.Context()
+	select {
+	case c.slot <- struct{}{}:
+	case <-ctx.Done():
+		closeBody(req)
+		return nil, ctx.Err()
+	}
+	if err := c.wait(ctx); err != nil {
+		closeBody(req)
+		return c.hold(nil, err)
+	}
+	out := req.Clone(ctx) // a RoundTripper must not change the caller's request
+	out.Header.Set("User-Agent", c.userAgent)
+	resp, err := c.http.Transport.RoundTrip(out)
+	if err == nil && resp.StatusCode == http.StatusTooManyRequests {
+		c.limited = true
+	}
+	return c.hold(resp, err)
+}
+
+// closeBody honours the RoundTripper contract: the body is closed even on errors.
+func closeBody(req *http.Request) {
+	if req.Body != nil {
+		req.Body.Close()
+	}
+}
+
 func (c *Client) get(ctx context.Context, url string, hdr http.Header, want int) (*http.Response, error) {
+	if err := c.wait(ctx); err != nil {
+		return nil, err
+	}
 	for attempt := 1; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
@@ -107,7 +164,8 @@ func (c *Client) get(ctx context.Context, url string, hdr http.Header, want int)
 		case http.StatusTooManyRequests:
 			resp.Body.Close()
 			// Wait even after the last attempt, so a rerun cannot follow too soon.
-			if err := c.sleep(ctx, rateLimitWait); err != nil {
+			c.limited = true
+			if err := c.wait(ctx); err != nil {
 				return nil, err
 			}
 			if attempt == maxAttempts {
