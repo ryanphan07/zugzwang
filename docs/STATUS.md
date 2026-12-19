@@ -3,7 +3,7 @@ Last session: 2026-12-19, Z2-S4c, the loss-type family job (z2-s04c-loss-type-fa
 ## Phase & state
 Z2 in progress. The family job is built and tested locally; it has not run on AWS, so no family result exists. results/month=2026-10/ (run-spark #5) and the engine sample are its inputs.
 Z1: S1 [x] (PR #1)  S2 [x] (PR #3)  S3 [x] (PR #5)  plan approved [x]  Chess.com OAuth: denied 2026-12-05; Z3 needs a fallback design call
-Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [x] (PR #18)  S3c [x] (PR #19, f15e690)  S4a [x] (PR #13)  S4b [x] (PR #14; runs in PR #17)  S4c [code done, AWS run pending]  S5 holdout [ ]
+Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [x] (PR #18)  S3c [x] (PR #19, f15e690)  S4a [x] (PR #13)  S4b [x] (PR #14; runs in PR #17)  S4c [PR #23, AWS run pending]  S5 holdout [ ]
 
 ## Done this session
 - spark/zugzwang/family.py (new): coverage gate, label join, next game in session, funnel counts, loss_type_family.json, then _FAMILY_SUCCESS (D73, D74).
@@ -13,7 +13,7 @@ Z2: S1 [x] (PRs #6, #7)  S2 [x] (PR #8)  S3 [Glue blocked, D57]  S3b [x] (PR #18
 - docs: D73-D75, analysis-plan.md under the D67 bullet, plan.md Z2 steps 4-5, budget.md, CLAUDE.md Commands.
 
 ## Deviations from brief
-- The terraform plan also replaces the zz-spark task definition: its image tag is the last commit touching spark/zugzwang (D69), so any change there does this. The only other change is the role policy.
+- The terraform plan is not only the zz-spark policy change: 1 to add, 2 to change, 1 to destroy (PR #23, run 50483589587). Any change to spark/zugzwang also replaces the zz-spark task definition (the image tag is the last commit touching it, D69) and updates aws_s3_object.glue_package, the zipped copy of the same code (infra/main/glue.tf).
 - fs.py gained list_parts: the specified IAM grant does not cover the bare key engine/month=M/labels, which S3A HEADs when a directory is opened, so the job opens the part files by name.
 - D75 also covers a p-value that is missing because the standard error is 0: it enters Holm as 1. The brief named only empty groups.
 - prev_score = 0 is checked on every game found after a sampled loss, not only bullet and blitz.
