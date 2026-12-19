@@ -186,6 +186,18 @@ data "aws_iam_policy_document" "spark" {
     resources = ["${local.data_arn}/parquet/*"]
   }
 
+  # The family job (D73) reads the engine sample's labels and stats, not the
+  # selection, the shards or the probe. It opens the labels' files by name, so
+  # it needs no HEAD on the bare "labels" key (fs.list_parts).
+  statement {
+    sid     = "ReadEngineLabels"
+    actions = ["s3:GetObject"]
+    resources = [
+      "${local.data_arn}/engine/month=*/labels/*",
+      "${local.data_arn}/engine/month=*/sample/_engine_stats.json",
+    ]
+  }
+
   # The bare "results" and "tmp" keys too: S3A's mkdirs checks that no parent
   # path is a file with a HEAD, and a HEAD the role may not make is a 403,
   # which S3A reports as an error, not as a missing key.

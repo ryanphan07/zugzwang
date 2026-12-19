@@ -73,6 +73,12 @@ Fargate prices read 2026-12-10 from AWS's public price list for us-east-2 (https
 ## Created by Z2-S3c (infra/main s3.tf; D71, D72)
 No new resource has an hourly price. Versioning on zz-data-* adds S3 Standard storage ($0.023 per GB-month) only for noncurrent versions, which expire after 7 days: whatever the job overwrites or deletes, mostly the committer's `_temporary` copies and a rerun's replaced player_games. The Parquet size is not measured, so there is no dollar figure: the cost is the size of the replaced output x $0.023 x 7/30 per overwrite. Smoke output under results/smoke/ expires after 14 days. Credits pay for any Fargate rerun as the Z2-S3b rows say; a rerun is not a new line item.
 
+## Created by Z2-S4c (D73)
+No new resource and no new price: the family job runs on the same zz-spark task definition and size as the month job.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| Fargate task zz-spark running job=family, only while a run-spark task runs | main | the Z2-S3b rates above: $0.31525 an hour plus $0.005 an hour for the public IPv4 address | expected to take minutes, not yet measured; the same 10 h cap (D70), so at most $3.1525 + $0.05 per run, paid from credits |
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |

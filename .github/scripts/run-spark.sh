@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Used by .github/workflows/run-spark.yml (D70).
-#   check: validate MONTH, DAYS, OVERWRITE and TASK_ID; refuse the holdout month
-#          (D23) and overwrite=true together with days (D71).
+#   check: validate MONTH, JOB, DAYS, OVERWRITE and TASK_ID; refuse the holdout
+#          month (D23), overwrite=true together with days (D71) and job=family
+#          together with days (D73: the labels cover a full month only).
 #   run:   refuse while a zz-parse or another zz-spark task runs (the 6 vCPU
 #          Fargate quota fits one 4-vCPU task, D68); start the zz-spark task
 #          (unless TASK_ID is set), poll it once a minute until it stops, and
 #          exit 1 unless the container exited 0. Then write summary.json's
 #          stage counts to the job summary and, for a full month, check the
-#          Athena tables' counts against them.
+#          Athena tables' counts against them. With JOB=family, write the
+#          family's counts and results and the H1/H2 rows instead (D73).
 # Where the task writes (D71): results/month=M/ for a full month, results/smoke/
 # month=M/days=N/ for a days run. find_bucket computes RESULTS by the same rule
 # as results_dir() in spark/zugzwang/month.py; keep the two identical. A full
@@ -19,7 +21,8 @@
 # waiting. A task found running past the cap plus 15 minutes is stopped.
 # zz-apply sessions last at most an hour, so the poll re-assumes zz-apply with
 # a fresh GitHub OIDC token every 45 minutes.
-# Output carries IDs, counts, durations and statuses only: no estimate.
+# Output carries IDs, counts, durations and statuses only: no estimate, except
+# for JOB=family, whose summary prints the family and H1/H2 rows (D73).
 set -euo pipefail
 
 HOLDOUT_MONTH=2026-11
@@ -38,6 +41,14 @@ check() {
   fi
   if [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
     echo "::error::$HOLDOUT_MONTH is the holdout month (D23); this workflow refuses it."
+    exit 1
+  fi
+  if [[ ${JOB:-month} != month && ${JOB:-month} != family ]]; then
+    echo "::error::job must be month or family"
+    exit 1
+  fi
+  if [[ ${JOB:-month} == family && -n $DAYS ]]; then
+    echo "::error::job=family takes no days: the engine labels cover a full month only (D73)"
     exit 1
   fi
   if [[ -n $DAYS ]]; then
@@ -126,9 +137,9 @@ start_task() {
     echo "::error::could not find the public subnets and the zz-parse security group; has terraform.yml applied?"
     exit 1
   fi
-  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" --arg o "${OVERWRITE:-false}" '{containerOverrides: [{
+  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" --arg o "${OVERWRITE:-false}" --arg j "${JOB:-month}" '{containerOverrides: [{
     name: "spark",
-    command: (["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end) + (if $o == "true" then ["--overwrite"] else [] end))
+    command: ((if $j == "family" then ["--job", $j] else [] end) + ["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end) + (if $o == "true" then ["--overwrite"] else [] end))
   }]}')
   arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$FAMILY" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=ENABLED}" \
@@ -138,7 +149,7 @@ start_task() {
     exit 1
   fi
   TASK_ID=${arn##*/}
-  echo "started task $TASK_ID for month=$MONTH days=${DAYS:-all} overwrite=${OVERWRITE:-false} (output prefix $PREFIX/)"
+  echo "started task $TASK_ID for job=${JOB:-month} month=$MONTH days=${DAYS:-all} overwrite=${OVERWRITE:-false} (output prefix $PREFIX/)"
 }
 
 # Seconds since the epoch for an ISO timestamp from describe-tasks; empty for None.
@@ -165,7 +176,7 @@ wait_task() {
       vcpu_h=$(awk -v s="$secs" -v c="$TASK_VCPU" 'BEGIN { printf "%.2f", s * c / 3600 }')
       echo "task $TASK_ID stopped: exit_code=$exit_code run_s=$secs vcpu_hours=$vcpu_h reason=$reason"
       {
-        echo "### zz-spark task (month=$MONTH, days=${DAYS:-all})"
+        echo "### zz-spark task (job=${JOB:-month}, month=$MONTH, days=${DAYS:-all})"
         echo
         echo "| task ID | exit code | run time (s) | vCPU-hours |"
         echo "| --- | --- | --- | --- |"
@@ -273,6 +284,49 @@ reconcile() {
   echo "Athena counts match: parsed=$parsed player_games=$games"
 }
 
+# job=family: the funnel counts, the four family rows and, so one log holds all
+# of the month's results, the month job's H1/H2 rows (D73). jq prints null for a
+# value that does not exist.
+family_results() {
+  local label="discovery month, not confirmed"
+  aws s3api head-object --bucket "$BUCKET" --key "$PREFIX/_FAMILY_SUCCESS" >/dev/null || {
+    echo "::error::$RESULTS/_FAMILY_SUCCESS is missing after a successful run"
+    exit 1
+  }
+  aws s3 cp "$RESULTS/loss_type_family.json" loss_type_family.json --only-show-errors
+  aws s3 cp "$RESULTS/estimates.json" estimates.json --only-show-errors
+  {
+    echo "#### Engine sample and evaluated games (loss_type_family.json)"
+    echo
+    echo "| stage | count |"
+    echo "| --- | --- |"
+    jq -r '
+      "| sampled losses selected | \(.sample.selected) |",
+      "| labelled | \(.sample.labelled) |",
+      (.sample.skipped | to_entries[] | "| skipped \(.key) | \(.value) |"),
+      "| labels matched to a loss | \(.funnel.labels_matched) |",
+      "| followed by a game in the session | \(.funnel.followed_in_session) |",
+      "| of those bullet or blitz | \(.funnel.followed_bullet_or_blitz) |",
+      "| of those evaluated (baseline exists) | \(.funnel.evaluated) |",
+      (.sampled_losses | to_entries[] | "| sampled losses, \(.key) | \(.value) |")' loss_type_family.json
+    echo
+    echo "labels_parquet_sha256: $(jq -r .sample.labels_parquet_sha256 loss_type_family.json)"
+    echo
+    echo "#### Loss-type family (Holm over 4): $label"
+    echo
+    echo "| test | estimate | 95% CI | se | p | Holm p | reject | meaningful | games | players | estimable | dropped replicates | label |"
+    echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    jq -r --arg l "$label" '.loss_types[] | "| \(.name) | \(.estimate) | [\(.ci_low), \(.ci_high)] | \(.se) | \(.p) | \(.p_holm) | \(.reject) | \(.meaningful) | \(.games) | \(.players) | \(.estimable) | \(.dropped_replicates) | \($l) |"' loss_type_family.json
+    echo
+    echo "#### H1 and H2 (Holm over 2): $label"
+    echo
+    echo "| test | estimate | 95% CI | se | p | Holm p | reject | meaningful | games | players | label |"
+    echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    jq -r --arg l "$label" '.primary[] | "| \(.name) | \(.estimate) | [\(.ci_low), \(.ci_high)] | \(.se) | \(.p) | \(.p_holm) | \(.reject) | \(.meaningful) | \(.games) | \(.players) | \($l) |"' estimates.json
+    echo
+  } | tee -a "$SUMMARY"
+}
+
 case ${1:-} in
 check) check ;;
 run)
@@ -280,8 +334,12 @@ run)
   find_bucket
   [[ -n $TASK_ID ]] || start_task
   wait_task
-  stage_counts
-  [[ -n $DAYS ]] || reconcile
+  if [[ ${JOB:-month} == family ]]; then
+    family_results
+  else
+    stage_counts
+    [[ -n $DAYS ]] || reconcile
+  fi
   ;;
 *)
   echo "usage: run-spark.sh check|run" >&2

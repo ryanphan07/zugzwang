@@ -6,9 +6,10 @@ Reads <data>/parquet/month=M/ (the parser's output, D45) and writes
 results_dir(): <data>/results/month=M/ for a full month (the prefix Athena
 reads) or <data>/results/smoke/month=M/days=N/ for a --days run (D71). It holds
 player_games/, summary.json (counts only), estimates.json (full month only)
-and _SUCCESS last. A full run refuses a prefix that already holds output unless
---overwrite is given (D71). Every check runs before
-the step it guards; a failed check exits 1 and leaves no results/_SUCCESS.
+and _SUCCESS last; the family job (zugzwang.family, D73) later adds its own
+result next to them, which a month rerun deletes. A full run refuses a prefix
+that already holds output unless --overwrite is given (D71). Every check runs
+before the step it guards; a failed check exits 1 and leaves no results/_SUCCESS.
 stdout carries counts, durations and paths, never a residual or an estimate.
 On AWS Glue the script spark/glue_month.py calls main(); Glue's own arguments
 (--JOB_NAME and the rest) are ignored.
@@ -32,6 +33,9 @@ from zugzwang import estimate, fs, sessions
 HOLDOUT_MONTH = "2026-11"  # D23; only the holdout confirmation (Z2-S5) passes --holdout
 SUCCESS = "_SUCCESS"
 PARSE_STATS = "_parse_stats.json"
+# Written by zugzwang.family (D73) into the same results prefix, computed from this job's player_games.
+FAMILY_JSON = "loss_type_family.json"
+FAMILY_SUCCESS = "_FAMILY_SUCCESS"
 
 
 class CheckFailed(Exception):
@@ -80,11 +84,16 @@ def _finite(v):
     return None if isinstance(v, float) and not math.isfinite(v) else v
 
 
+def result_row(r: estimate.Result) -> dict:
+    """A Result as JSON-ready fields, non-finite values as None."""
+    return {k: _finite(v) for k, v in dataclasses.asdict(r).items()}
+
+
 def estimates_json(month: str, results: dict) -> str:
-    """H1 and H2 (Holm over 2) and the secondary breakdowns; no loss-type family yet (D54)."""
+    """H1 and H2 (Holm over 2) and the secondary breakdowns; zugzwang.family runs the family (D54)."""
     out: dict = {"month": month}
     for key in ("primary", "secondary"):
-        out[key] = [{k: _finite(v) for k, v in dataclasses.asdict(r).items()} for r in results[key]]
+        out[key] = [result_row(r) for r in results[key]]
     return json.dumps(out, indent=2, sort_keys=True, allow_nan=False) + "\n"
 
 
@@ -136,8 +145,9 @@ def run(
     if days is None and not overwrite and fs.has_output(spark, dst):
         raise CheckFailed(f"{dst} already holds output; pass --overwrite to replace a full month (D71)")
 
-    # Mark the month incomplete before touching anything under it.
-    for name in (SUCCESS, "summary.json", "estimates.json"):
+    # Mark the month incomplete before touching anything under it. A family result
+    # computed from the old player_games goes too (D73).
+    for name in (SUCCESS, FAMILY_SUCCESS, FAMILY_JSON, "summary.json", "estimates.json"):
         fs.delete(spark, fs.join(dst, name))
 
     t = time.monotonic()

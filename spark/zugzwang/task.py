@@ -1,18 +1,22 @@
-"""The month job in Spark local mode on one ECS Fargate task (D68-D70).
+"""The month or family job in Spark local mode on one ECS Fargate task (D68-D70, D73).
 
-    python -m zugzwang.task --month YYYY-MM --data s3a://<zz-data-* bucket> [--days n] [--holdout]
+    python -m zugzwang.task [--job month|family] --month YYYY-MM --data s3a://<zz-data-* bucket> [...]
 
-The arguments and everything the job computes are month.py's (D53); this
-module only fixes where Spark runs: local mode on the task's 4 vCPUs, a 24 GB
-driver heap inside the 30 GB task, spill on the task's ephemeral storage, and
-S3A on the task role's credentials. The settings are constants, not inputs:
-the discovery and holdout months run with the same ones (D70).
+Every other argument and everything the job computes are month.py's (D53) or,
+with --job family, family.py's (D73); this module only fixes where Spark runs:
+local mode on the task's 4 vCPUs, a 24 GB driver heap inside the 30 GB task,
+spill on the task's ephemeral storage, and S3A on the task role's credentials.
+The settings are constants, not inputs: the discovery and holdout months, and
+both jobs, run with the same ones (D70).
 """
 
+import argparse
 import os
 import sys
 
-from zugzwang import month, sessions
+from zugzwang import family, month, sessions
+
+JOBS = {"month": month, "family": family}
 
 CORES = 4  # the zz-spark task's vCPUs (infra/main/ecs.tf)
 MASTER = f"local[{CORES}]"
@@ -58,7 +62,11 @@ def preflight(data: str, env) -> str | None:
 def main(argv: list[str] | None = None, env=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     env = os.environ if env is None else env
-    args = month.parse_args(argv)
+    p = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    p.add_argument("--job", choices=sorted(JOBS), default="month")
+    chosen, argv = p.parse_known_args(argv)
+    job = JOBS[chosen.job]
+    args = job.parse_args(argv)
     problem = preflight(args.data, env)
     if problem:
         print(f"error: {problem}", file=sys.stderr)
@@ -74,7 +82,7 @@ def main(argv: list[str] | None = None, env=None) -> int:
             f"shuffle_partitions={spark.conf.get('spark.sql.shuffle.partitions')} "
             f"local_dir={spark.conf.get('spark.local.dir')}"
         )
-        return month.main(argv, spark)
+        return job.main(argv, spark)
     finally:
         spark.stop()
 
