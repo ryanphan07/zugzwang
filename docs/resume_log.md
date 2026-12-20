@@ -55,3 +55,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Python (PySpark task entrypoint), Terraform (S3 versioning), GitHub Actions workflow inputs, ECS Fargate, Athena.
 **Measured:** METRICS.md rows dated 2026-12-13: "Spark month job 2026-10 full month" rows (parse, sessions, speed-class, h1/h2, overlap), "Athena zz.parsed" / "zz.player_games", "Spark task 2026-10 full month: run time, s" and "vCPU-hours", "Rerun vs run 48808123282: stage counts differing", "Spark task 2026-10 days=1 smoke: run time, s" and "vCPU-hours".
 **Unverified:** [cost in dollars: not measured]; the S4c join to engine labels.
+
+## 2026-12-19 — qt-record-2026-10-family
+**Built:** The loss-type family job ran end to end on AWS on the 2026-10 month (one zz-spark Fargate task, engine labels from S3) and printed H1, H2 and the four loss-type comparisons.
+**How:** run-spark workflow job=family, PySpark local mode on ECS Fargate, S3, Stockfish 19 labels from the Lambda sample run (D73-D75).
+**Measured:** METRICS.md rows dated 2026-12-19 "Discovery 2026-10:" (engine sample, funnel, losses per type, family comparisons, H1, H2, run time and vCPU-hours; run 50494082880).
+**Unverified:** every result is discovery-month only; the holdout (Z2-S5) has not run.
