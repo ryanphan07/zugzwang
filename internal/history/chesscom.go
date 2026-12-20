@@ -23,8 +23,12 @@ var isoDate = regexp.MustCompile(`^\d{4}\.\d{2}\.\d{2}$`)
 // archiveURL is the form of each entry in Chess.com's archive list.
 var archiveURL = regexp.MustCompile(`^https://api\.chess\.com/pub/player/([^/]+)/games/(\d{4})/(\d{2})$`)
 
+// gameURL is the "url" of a live game in the archive: the numeric ID ends it.
+var gameURL = regexp.MustCompile(`^https://www\.chess\.com/game/live/\d{1,20}$`)
+
 // chessComGame holds the archive fields this reader uses (Chess.com's published-data API).
 type chessComGame struct {
+	URL       string `json:"url"` // the game's numeric ID source: the PGN's Link header is now a UUID
 	PGN       string `json:"pgn"`
 	TimeClass string `json:"time_class"`
 	Rules     string `json:"rules"`
@@ -146,7 +150,7 @@ func chessComStream(rawDir string, months []string) (io.Reader, prefilter, error
 				reason = DropUnrated
 			}
 			if reason == "" && strings.TrimSpace(g.PGN) != "" {
-				buf.WriteString(strings.TrimSpace(g.PGN))
+				buf.WriteString(withLink(strings.TrimSpace(g.PGN), g.URL))
 				buf.WriteString("\n\n")
 				continue
 			}
@@ -185,4 +189,23 @@ func merge(st *parse.Stats, pre prefilter) {
 	for d, n := range pre.byDate {
 		st.GamesByDate[d] += n
 	}
+}
+
+// withLink sets the PGN's Link header to the archive entry's url. Chess.com's
+// PGN Link was once the same URL, ending in the numeric game ID (the ID in D20
+// and D34), but is now a UUID, while the JSON "url" still ends in the number.
+// Any other url leaves the PGN as it is.
+func withLink(pgnText, url string) string {
+	if !gameURL.MatchString(url) {
+		return pgnText
+	}
+	var b strings.Builder
+	b.WriteString(`[Link "` + url + "\"]\n")
+	for _, line := range strings.Split(pgnText, "\n") {
+		if !strings.HasPrefix(line, `[Link "`) {
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
 }

@@ -22,6 +22,14 @@ const (
 // ErrRateLimited means every attempt was answered with 429.
 var ErrRateLimited = errors.New("rate limited (429) on every attempt")
 
+// StatusError is an unexpected HTTP status, so callers can tell a 5xx from a 4xx.
+type StatusError struct {
+	URL  string
+	Code int
+}
+
+func (e *StatusError) Error() string { return fmt.Sprintf("GET %s: status %d", e.URL, e.Code) }
+
 // Client sends requests one at a time. Create it with New.
 type Client struct {
 	http      *http.Client
@@ -173,7 +181,7 @@ func (c *Client) get(ctx context.Context, url string, hdr http.Header, want int)
 			}
 		default:
 			resp.Body.Close()
-			return nil, fmt.Errorf("GET %s: status %d", url, resp.StatusCode)
+			return nil, &StatusError{URL: url, Code: resp.StatusCode}
 		}
 	}
 }

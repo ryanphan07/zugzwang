@@ -61,3 +61,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** run-spark workflow job=family, PySpark local mode on ECS Fargate, S3, Stockfish 19 labels from the Lambda sample run (D73-D75).
 **Measured:** METRICS.md rows dated 2026-12-19 "Discovery 2026-10:" (engine sample, funnel, losses per type, family comparisons, H1, H2, run time and vCPU-hours; run 50494082880).
 **Unverified:** every result is discovery-month only; the holdout (Z2-S5) has not run.
+
+## 2026-12-19 — qt-import-fixes
+**Built:** The Chess.com import reads games again after the live API's PGN Link became a UUID, and the Lichess export retries a transient transport failure up to 3 attempts.
+**How:** Go; game ID taken from the archive entry's `url` (chesscom.go withLink), typed `sources.StatusError`, retry with 5 s and 15 s waits in internal/history, httptest servers that abort the connection mid-body.
+**Measured:** none
+**Unverified:** a real Lichess export reset has not been reproduced; the retry is tested against aborted httptest connections only.

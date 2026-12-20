@@ -54,6 +54,8 @@ type Options struct {
 	Salt        string
 	BaseURL     string           // empty means the site's default
 	Now         func() time.Time // empty means time.Now; decides Chess.com's current month
+	// Sleep waits between Lichess export attempts; empty means a real, ctx-aware sleep.
+	Sleep func(context.Context, time.Duration) error
 }
 
 // Result counts what a run did. It holds no names.
@@ -87,6 +89,9 @@ func checkUser(user, allowed string) error {
 func Run(ctx context.Context, client Getter, opts Options) (Result, error) {
 	if err := checkUser(opts.User, opts.AllowedUser); err != nil {
 		return Result{}, err
+	}
+	if opts.Sleep == nil {
+		opts.Sleep = sleepCtx
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -147,4 +152,15 @@ func dateRange(byDate map[string]int) (first, last string) {
 	}
 	sort.Strings(dates)
 	return dates[0], dates[len(dates)-1]
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
