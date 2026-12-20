@@ -1,24 +1,28 @@
 # Status
-Last session: 2026-12-19, qt-site-retry: per-site retry on the profile (POST /import)
+Last session: 2026-12-19, merge of PR #25 (qt-import-fixes) into qt-site-retry (PR #26)
 ## Phase & state
-Z3 started (S1, local only) while Z2's last runs finish. `make serve` runs sign-in, import and profiles. Z3-S1 sign-in confirmed working by Ryan 2026-12-19: Lichess import of 8008 rows in 9m10s, cell counts identical after delete and sign-in again; the Chess.com import is pending. The family job ran on AWS on 2026-10 (run 50494082880); its results are recorded in METRICS.md as discovery results, not confirmed: the holdout has not run.
+Z3 started (S1, local only) while Z2's last runs finish. `make serve` runs sign-in, import and profiles. Z3-S1 sign-in confirmed working by Ryan 2026-12-19: Lichess import of 8008 rows in 9m10s, cell counts identical after delete and sign-in again; the Chess.com import is pending. The 2026-10 family results are in METRICS.md as discovery results; the holdout has not run.
 Z1: done (PRs #1, #3, #5). Chess.com OAuth: denied 2026-12-05, D78 is the fallback
-Z2: S1 [x] S2 [x] S3 [Glue blocked, D57] S3b [x] S3c [x] S4a [x] S4b [x] S4c [x] (PR #23 merged, AWS family run recorded) S5 holdout [ ]
+Z2: S1 [x] S2 [x] S3 [Glue blocked, D57] S3b [x] S3c [x] S4a [x] S4b [x] S4c [x] S5 holdout [ ]
 Z3: S1 sign-in and profiles [x] (Lichess confirmed; Chess.com import pending)  S2 stream, tracker, nudges, Chess.com delay test [ ]  S3 deploy, cohort curves [ ]
 
 ## Done this session
-- internal/importer/importer.go: Start(user, sites...) imports only the named sites (none = all that apply); Chess.com is refused unless IsOwner (D78). Error messages now say "retry", not "sign in again".
-- internal/web/web.go: POST /import (site=lichess|chesscom), signed-in only, Origin check shared with /account/delete via postUser, 400 unknown site, 409 while an import is active, 303 to /profile.
-- internal/web/templates/profile.html: "Retry this import" form on a site's error and on "No import has finished yet"; "Re-import" under Updated (hidden while an import runs).
-- Tests: importer (named site runs only that site, non-owner refused), web (route refusals, retry runs one site, forms per section, none for Chess.com to a non-owner).
+- PR #25 (qt-import-fixes): internal/history/chesscom.go `withLink` writes the archive entry's url into the PGN Link (live Link is now a UUID; game ID unchanged, no D20/D34 change). internal/history/lichess.go, history.go, internal/sources/sources.go: Lichess export retries up to 3 attempts (5 s, 15 s) on 5xx, resets, EOF and HTTP/2 stream errors only; `sources.StatusError`. Tests in history_test.go.
+- PR #26 (qt-site-retry): internal/importer/importer.go Start(user, sites...) imports only the named sites; Chess.com refused unless IsOwner (D78); errors say "retry". internal/web/web.go POST /import (site=lichess|chesscom), signed-in only, Origin check shared with /account/delete, 400 unknown site, 409 while active, 303 to /profile. templates/profile.html: "Retry this import" and "Re-import" forms. Tests: importer, web.
+- docs/resume_log.md: both sides' entries kept.
 ## Deviations from brief
-- none
+- Task 1: with the old cached archives `make my-history SITE=chesscom` passed (0 parse errors); it failed only in a fresh data dir (ZZ_DATA_DIR set to a scratch directory), as `make serve` imports do. Real header names: Black BlackElo CurrentPosition Date ECO ECOUrl EndDate EndTime Event FEN Link Result Round SetUp Site StartTime Termination TimeControl Timezone UTCDate UTCTime Variant White WhiteElo. Link shape: https://www.chess.com/game/live/<uuid with digits as 9>; JSON url: https://www.chess.com/game/live/<11-12 digits as 9>.
+- The brief said "numeric part of url if the PGN lacks Link"; the PGN has a Link, so the url is always used for live games.
+- Removed an untracked stray file named `=1` in the repo root (empty shell-redirect leftover, not mine) while cleaning up.
 
 ## Checks
-- `make check`: exit 0; ruff pass; pytest 87 passed, 1 skipped (7m36s); Go tests pass, including the new importer and web tests.
+- `make check` after the merge: exit 0; ruff pass; pytest 87 passed, 1 skipped (6m13s); Go tests pass.
+- Fresh-dir `make my-history SITE=chesscom` after PR #25's fix: games_read 5612, rows_written 10632, parse_errors 0, archives_fetched 59.
 
 ## Not verified
-- A real Chess.com import and a real per-site retry click. A one-site retry replaces the page's last status, so another site's earlier error message disappears from it. That /api/stream/event accepts challenge:read alone (D79).
+- A real Chess.com import and a real per-site retry click. A one-site retry replaces the page's last status, so another site's earlier error message disappears from it.
+- Ryan re-runs the import in `make serve`. A real HTTP/2 INTERNAL_ERROR reset is matched by its message text ("stream error"), tested only with aborted HTTP/1.1 connections.
+- That /api/stream/event accepts challenge:read alone (D79).
 - Holdout confirmation of every 2026-10 result (Z2-S5). No test covers the zz-spark role's reads of engine/ on real S3 (spark/zugzwang/fs.py).
 - Ryan confirms the ryan-admin access key is inactive (`aws iam list-access-keys --user-name ryan-admin`).
 
