@@ -12,10 +12,15 @@ trap 'rm -rf "$T"' EXIT
 failed=0
 
 # expect <name> <exit status> <text the output must contain> <command...>
+# The output includes what the command wrote to the step output and job summary,
+# which are a real file here, as on GitHub: through /dev/stdout, an append can be
+# overwritten by the command's next line.
 expect() {
   local name=$1 want=$2 text=$3 got=0
   shift 3
+  : >"$T/github"
   "$@" >"$T/out" 2>&1 </dev/null || got=$?
+  cat "$T/github" >>"$T/out"
   if [[ $got != "$want" ]] || { [[ -n $text ]] && ! grep -qF -- "$text" "$T/out"; }; then
     echo "FAIL $name: exit $got, want $want with \"$text\"; output:"
     sed 's/^/    /' "$T/out"
@@ -140,7 +145,7 @@ calls() { # calls <name> <expected lines...>
   fi
 }
 with=(env PATH="$T/bin:$PATH" "${blank[@]}" ZZ_HOLDOUT=1 MONTH=2026-11 AWS_REGION=us-east-2 METRICS="$T/metrics.md"
-  GITHUB_OUTPUT=/dev/stdout GITHUB_STEP_SUMMARY=/dev/stdout)
+  GITHUB_OUTPUT="$T/github" GITHUB_STEP_SUMMARY="$T/github")
 D=results/month=2026-10/_FAMILY_SUCCESS
 P=parquet/month=2026-11/_SUCCESS
 R=results/month=2026-11

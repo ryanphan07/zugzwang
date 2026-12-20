@@ -13,13 +13,13 @@ Z3: S1 sign-in and profiles [x] (Chess.com import pending)  S2 stream, tracker, 
 ## Deviations from brief
 - run-month.sh has no D47 marker; the 2026-10 gate was done by hand. The gate now compares _parse_stats.json's games_read with a new METRICS.md row, "Published games 2026-11", read with one GET of database.lichess.org through internal/sources (a one-off program, not a make target). No 2026-11 game data was read.
 - The parser binary also refused 2026-11 (internal/sample OpenURL), so `parse` gained -holdout. engine-run's -allow-holdout became -holdout.
-- The plan change is the athena months plus new image tags for zz-parse, zz-engine and zz-spark, because cmd/, internal/ and spark/zugzwang changed (D45, D63, D69). "Only the athena months" was not possible as written.
+- The plan (2 to add, 4 to change, 2 to destroy) is the two Athena tables' months plus new image tags for zz-parse, zz-engine and zz-spark and the Glue package object, because cmd/, internal/ and spark/zugzwang changed (D45, D52, D63, D69). "Only the athena months" was not possible as written.
 - H1/H2 secondaries are in confirmation.json but can never be confirmed: the plan calls them exploratory and they carry no verdict. The plan's 15- and 60-minute session gaps are not in estimates.json, so not compared.
 - The gate and chain parts of holdout-test.sh need jq, which this laptop lacks: run here in a Debian container, and always in CI.
 - No resume_log entry: nothing ran end to end on AWS.
 ## Checks
 - `make check`: exit 0; ruff pass; pytest 98 passed, 1 skipped (12m19s); Go tests pass. `make spark-task-check`: 11 passed (4m46s).
-- holdout-test.sh with jq: ok. shellcheck, actionlint (run-holdout.yml), terraform fmt and validate: pass. CI: see the PR.
+- holdout-test.sh with jq: ok. shellcheck, actionlint (run-holdout.yml), terraform fmt and validate: pass. CI's first run failed in holdout-test.sh only: the harness sent the step output through /dev/stdout, where a later line overwrote it; it now uses a real file, as GitHub does.
 ## Not verified
 - run-holdout has never run on GitHub or AWS; its scripts ran only against a fake aws. One approval covering both analyze jobs is GitHub's documented behavior, not seen here.
 - A real Chess.com import and per-site retry; an HTTP/2 INTERNAL_ERROR reset; /api/stream/event with challenge:read alone (D79).
