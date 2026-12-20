@@ -79,6 +79,11 @@ No new resource and no new price: the family job runs on the same zz-spark task 
 | --- | --- | --- | --- |
 | Fargate task zz-spark running job=family, only while a run-spark task runs | main | the Z2-S3b rates above: $0.31525 an hour plus $0.005 an hour for the public IPv4 address | expected to take minutes, not yet measured; the same 10 h cap (D70), so at most $3.1525 + $0.05 per run, paid from credits |
 
+## Created by Z2-S5 (no new resource; D76, D77)
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| Holdout chain: one run-holdout parse and one analyze for 2026-11 | main | the Z2-S2 (zz-parse), Z2-S3b (zz-spark) and Z2-S4b (zz-engine) rows above | parse: about $4.1 at its 20 h cap; month job: under $3.36 at its 10 h cap; family and confirm: minutes each at $0.32025 an hour (METRICS.md "Discovery 2026-10: family job wall time"), at most $3.2025 each at the same cap; paid from credits. Lambda: $0, because the breaker stops engine/month=2026-11/ before 160,000 GB-s, and December's recorded engine total (METRICS.md "month_billed_gb_s_recorded after the sample") plus 160,000 stays under the 400,000 GB-s monthly allowance |
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |

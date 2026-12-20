@@ -78,6 +78,7 @@ Fixed before any population label exists. Blunder and humiliation are labelled o
 - Sample: the N eligible losses with the smallest r, ties broken by game_id, then color (a uniform random sample of exactly N, reproducible).
 - Probe: the 200 eligible losses with the largest r. It measures time only; its labels are never recorded or used, and it is disjoint from any sample.
 - The holdout month uses the same salt, rule and N.
+- "Same N" is implemented by D77: the holdout sample reads N's inputs from the 2026-10 probe; 2026-11 has no probe.
 
 ### Engine sample size (D66)
 N = floor((150,000 - S) / (1.25 x g)), rounded down to a multiple of 100, where g is the mean billed GB-seconds per labelled loss and S the billed GB-seconds of the select phase, both measured by the discovery-month (2026-10) probe on Lambda. 150,000 GB-s is 37.5% of Lambda's monthly free allowance, so the discovery and holdout samples fit in one calendar month; 1.25 is margin for variance and cold starts. If the rule gives 0, no sample is labelled. N is recorded with its inputs when the sample runs. The engine loss types are expected to be underpowered against the 0.01 effect floor at this N; they are reported with their intervals whatever they show, and the engine rules below and the floor do not change because of it.

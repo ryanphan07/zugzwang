@@ -188,6 +188,7 @@ Every value must be an exact number with its source (a make target, a CI run, an
 | Spark month job 2026-10 full month: rules-infraction losses excluded | 2,654 | 2026-12-11 | run-spark job summary, run 48808123282 (task 395307486b61430faf317c07904029b3, month 2026-10); output lost to run-spark #3 on 2026-12-11 (D71), rerun pending, so these counts are the target the rerun must match | 7de5b45 (PR #18) |
 | Athena zz.parsed 2026-10 full month | 188,374,506 | 2026-12-11 | run-spark job summary, run 48808123282 (task 395307486b61430faf317c07904029b3, month 2026-10); output lost to run-spark #3 on 2026-12-11 (D71), rerun pending, so these counts are the target the rerun must match and Athena named queries zz-count-parsed and zz-count-player-games | 7de5b45 (PR #18) |
 | Athena zz.player_games 2026-10 full month | 188,371,852 | 2026-12-11 | run-spark job summary, run 48808123282 (task 395307486b61430faf317c07904029b3, month 2026-10); output lost to run-spark #3 on 2026-12-11 (D71), rerun pending, so these counts are the target the rerun must match and Athena named queries zz-count-parsed and zz-count-player-games | 7de5b45 (PR #18) |
+| Published games 2026-11 (Games column of Lichess's standard rated list, D47) | 95,146,393 | 2026-12-20 | one GET of https://database.lichess.org/ through internal/sources, before the holdout run; the same page shows 95,395,628 for 2026-10, the count the D47 gate row above used | 8045307 (main) |
 
 ## Research
 

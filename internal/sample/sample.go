@@ -209,14 +209,14 @@ type Stream struct {
 
 // OpenURL starts streaming a monthly file. days 0 means the whole month;
 // otherwise games stop at the first one past the first days days, with the
-// same limits as Run. The holdout month is always refused: there is no
-// override here (D23).
-func OpenURL(ctx context.Context, client Getter, rawURL string, days int) (*Stream, error) {
+// same limits as Run. The holdout month is refused unless holdout is true,
+// which only the run-holdout workflow's parse asks for (D23, D76).
+func OpenURL(ctx context.Context, client Getter, rawURL string, days int, holdout bool) (*Stream, error) {
 	month, err := MonthFromURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
-	if month == HoldoutMonth {
+	if month == HoldoutMonth && !holdout {
 		return nil, fmt.Errorf("%s is the holdout month (D23); streaming it is refused", HoldoutMonth)
 	}
 	first, _ := time.Parse("2006-01", month)

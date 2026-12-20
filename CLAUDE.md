@@ -37,7 +37,7 @@ Go 1.24 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 hos
 
 ## Commands
 ```
-make lint            # gofmt check + go vet
+make lint            # gofmt check + go vet + .github/scripts/holdout-test.sh (its gate and chain parts need jq; CI always runs them)
 make test            # go test -race ./...
 make check           # lint, test, spark-check; the gate before every commit (needs Docker); starts compose Postgres for the database tests, which plain make test skips
 make serve           # the site on ZZ_LISTEN with compose Postgres (D78-D80); needs ZZ_TOKEN_KEY, ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT; Ryan signs in, a session never does
@@ -51,10 +51,11 @@ make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs 
 make engine-image    # labeler + pinned Stockfish 19 image, engine/Dockerfile (D59)
 make label IN=<parquet dir> OUT=<dir under data/> [LIMIT=n] [SITE=chesscom|lichess]   # blunder/humiliation labels and OUT/_label_stats.json (D60); SITE keeps that account's own losses (D62)
 make engine-check    # real Stockfish on the fixture losses, twice; byte-identical and equal to testdata/golden/engine_labels.json (UPDATE=1 rewrites)
-zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket <zz-data-*> [-concurrency n]   # Lambda fan-out (D64); runs only from the run-engine workflow
+zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket <zz-data-*> [-concurrency n]   # Lambda fan-out (D64); runs only from the run-engine workflow (and run-holdout, which adds -holdout, D77)
 gh workflow run run-engine.yml -f mode=check|probe|sample -f month=YYYY-MM   # Ryan approves aws-apply; a rerun resumes from the S3 shards
 make spark-task-check   # the zz-spark Fargate image (spark/Dockerfile --target task): tests/test_task.py with no network, S3A required (D69)
 gh workflow run run-spark.yml -f month=YYYY-MM [-f job=month|family] [-f days=n | -f overwrite=true] [-f task_id=<id>]   # month Spark job on one Fargate task (D68-D71); days writes results/smoke/..., a full run refuses a non-empty results/month=M/ without overwrite; job=family (no days) runs the loss-type family on the finished month and the engine labels, writes results/month=M/loss_type_family.json and prints it with H1/H2 (D73-D75); Ryan approves aws-apply; never while run-month runs (6 vCPU quota); 10-hour cap
+gh workflow run run-holdout.yml -f stage=parse|analyze|family|confirm   # the only path for 2026-11 (D76): parse starts the task and ends; analyze runs the engine sample, month, family and confirm jobs and prints the confirmation table; family and confirm are for recovery; Ryan approves aws-apply
 go test ./internal/... -update          # rewrite testdata/golden/ and testdata/parquet/fixtures/; every internal test package imports internal/testflag
 ```
 `make sample` and `make parse` read `.env` through `internal/config`; variables already set win.

@@ -34,11 +34,11 @@ import (
 const usage = `usage:
   zugzwang version
   zugzwang sample -month YYYY-MM [-days n] [-allow-holdout]
-  zugzwang parse -in FILE.pgn[.zst]|URL -out DIR|s3://bucket/prefix [-days n] [-workers n] [-max-error-share f]
+  zugzwang parse -in FILE.pgn[.zst]|URL -out DIR|s3://bucket/prefix [-days n] [-workers n] [-max-error-share f] [-holdout]
   zugzwang history [-site chesscom|lichess]
   zugzwang reconcile -in DIR -month YYYY-MM
   zugzwang label -in DIR -out DIR [-workers n] [-limit n] [-site chesscom|lichess]
-  zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket zz-data-... [-concurrency n]
+  zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket zz-data-... [-concurrency n] [-holdout]
   zugzwang serve     (the site; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
   zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
 
@@ -125,6 +125,7 @@ func runParse(ctx context.Context, args []string) error {
 	days := fs.Int("days", 0, "URL input only: keep the first n days; 0 means the whole month")
 	workers := fs.Int("workers", 0, "parser goroutines; 0 means GOMAXPROCS")
 	maxShare := fs.Float64("max-error-share", parse.DefaultMaxErrorShare, "fail, leaving -out unchanged, if more than this share of games fail to parse (D27)")
+	holdout := fs.Bool("holdout", false, "URL input only: allow the holdout month "+sample.HoldoutMonth+" (the run-holdout workflow only, D76)")
 	if err := fs.Parse(args); err != nil || *in == "" || *out == "" || fs.NArg() > 0 {
 		return errUsage
 	}
@@ -147,7 +148,7 @@ func runParse(ctx context.Context, args []string) error {
 	case !fromURL && !strings.HasPrefix(*out, "s3://"):
 		st, err = parse.File(ctx, *in, *out, opts)
 	default:
-		st, err = parseStream(ctx, cfg, *in, *out, *days, fromURL, opts)
+		st, err = parseStream(ctx, cfg, *in, *out, *days, fromURL, *holdout, opts)
 	}
 	if err != nil {
 		return fmt.Errorf("parse: %w (games_read=%d parse_errors=%d)", err, st.GamesRead, st.ParseErrors)
@@ -158,7 +159,7 @@ func runParse(ctx context.Context, args []string) error {
 }
 
 // parseStream covers a URL input, an S3 output, or both (D45).
-func parseStream(ctx context.Context, cfg config.Config, in, out string, days int, fromURL bool, opts parse.Options) (parse.Stats, error) {
+func parseStream(ctx context.Context, cfg config.Config, in, out string, days int, fromURL, holdout bool, opts parse.Options) (parse.Stats, error) {
 	var r io.Reader
 	if fromURL {
 		if err := cfg.RequireContactEmail(); err != nil {
@@ -167,7 +168,7 @@ func parseStream(ctx context.Context, cfg config.Config, in, out string, days in
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, maxStreamTime)
 		defer cancel()
-		s, err := sample.OpenURL(ctx, sources.New(cfg.ContactEmail), in, days)
+		s, err := sample.OpenURL(ctx, sources.New(cfg.ContactEmail), in, days, holdout)
 		if err != nil {
 			return parse.Stats{}, err
 		}
@@ -377,13 +378,13 @@ func runEngineRun(ctx context.Context, args []string) error {
 	concurrency := fs.Int("concurrency", enginerun.DefaultConcurrency, "invocations in flight")
 	fixtures := fs.String("fixtures", "testdata/parquet/fixtures", "check: the parser's fixture Parquet directory")
 	golden := fs.String("golden", "testdata/golden/engine_labels.json", "check: the golden labels")
-	allowHoldout := fs.Bool("allow-holdout", false, "allow the holdout month "+enginerun.HoldoutMonth+" (Z2-S5 only, D23)")
+	holdout := fs.Bool("holdout", false, "the holdout month "+enginerun.HoldoutMonth+"'s sample, with N from "+enginerun.DiscoveryMonth+"'s probe (the run-holdout workflow only, D77)")
 	if err := fs.Parse(args); err != nil || *mode == "" || *month == "" || *bucket == "" || *concurrency < 1 || fs.NArg() > 0 {
 		return errUsage
 	}
 	opts := enginerun.Options{
 		Mode: enginerun.Mode(*mode), Month: *month, Concurrency: *concurrency,
-		AllowHoldout: *allowHoldout, Log: os.Stdout,
+		Holdout: *holdout, Log: os.Stdout,
 	}
 	var err error
 	if opts.Invoker, err = enginerun.NewLambdaInvoker(ctx, "", enginerun.FunctionName); err != nil {
@@ -392,6 +393,11 @@ func runEngineRun(ctx context.Context, args []string) error {
 	base := "s3://" + *bucket
 	if opts.Engine, err = s3sink.New(ctx, base+"/engine/month="+*month, s3sink.Options{}); err != nil {
 		return err
+	}
+	if opts.Holdout {
+		if opts.Discovery, err = s3sink.New(ctx, base+"/engine/month="+enginerun.DiscoveryMonth, s3sink.Options{}); err != nil {
+			return err
+		}
 	}
 	if opts.Mode == enginerun.ModeCheck {
 		if opts.Fixtures, err = parquet.ReadFile[features.Row](*fixtures + "/part-00000.parquet"); err != nil {
@@ -426,6 +432,9 @@ func runEngineRun(ctx context.Context, args []string) error {
 	if in := st.Sample; in != nil {
 		fmt.Printf("n_sample=%d (S=%.1f GB-s, g=%.3f GB-s, p99=%.3f s, k=%d, budget=%.0f, margin=%.2f)\n",
 			in.N, in.SelectGBs, in.PerLossGBs, in.P99Seconds, in.ShardSize, in.BudgetGBs, in.Margin)
+		if in.NSourceMonth != "" {
+			fmt.Printf("n_source_month=%s\n", in.NSourceMonth)
+		}
 	}
 	if st.LabelsSHA256 != "" {
 		fmt.Printf("labels_parquet_sha256=%s\n", st.LabelsSHA256)

@@ -1,11 +1,10 @@
 # D55: Athena over Data Catalog tables that Terraform defines; no crawlers.
 # Partitions come from projection, so no partition is ever stored or added.
-# The month enum lists only the discovery month: the holdout month cannot be
-# queried until Z2-S5 adds it.
+# The month enum lists the discovery month and the holdout month (D23, D76).
 
 locals {
   data_bucket      = aws_s3_bucket.this["data"].bucket
-  athena_months    = ["2026-10"]
+  athena_months    = ["2026-10", "2026-11"]
   speed_classes    = ["ultrabullet", "bullet", "blitz", "rapid", "classical"]
   parquet_input    = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat"
   parquet_output   = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat"

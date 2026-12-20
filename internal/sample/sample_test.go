@@ -218,7 +218,7 @@ func TestOpenURL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := serve(t, file)
-			s, err := OpenURL(context.Background(), sources.New("dev@zugzwang.test"), srv.URL+"/lichess_db_standard_rated_2026-10.pgn.zst", tt.days)
+			s, err := OpenURL(context.Background(), sources.New("dev@zugzwang.test"), srv.URL+"/lichess_db_standard_rated_2026-10.pgn.zst", tt.days, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -272,7 +272,7 @@ func TestOpenURLFailures(t *testing.T) {
 				w.Write(tt.file)
 			}))
 			t.Cleanup(srv.Close)
-			s, err := OpenURL(context.Background(), sources.New("dev@zugzwang.test"), srv.URL+tt.path, tt.days)
+			s, err := OpenURL(context.Background(), sources.New("dev@zugzwang.test"), srv.URL+tt.path, tt.days, false)
 			if err == nil {
 				_, err = io.ReadAll(s)
 				s.Close()
@@ -284,6 +284,21 @@ func TestOpenURLFailures(t *testing.T) {
 				t.Errorf("holdout refusal made %d requests, want 0", hits)
 			}
 		})
+	}
+}
+
+// Only the holdout flag opens the holdout month (D76).
+func TestOpenURLHoldout(t *testing.T) {
+	file := frames(t, dayGames(rand.New(rand.NewPCG(13, 14)), 1, 10))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write(file) }))
+	t.Cleanup(srv.Close)
+	s, err := OpenURL(context.Background(), sources.New("dev@zugzwang.test"), srv.URL+"/lichess_db_standard_rated_2026-11.pgn.zst", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if b, err := io.ReadAll(s); err != nil || len(b) == 0 || s.Month != HoldoutMonth {
+		t.Errorf("read %d bytes of %s: %v", len(b), s.Month, err)
 	}
 }
 
@@ -303,7 +318,7 @@ func TestOpenURLWaitsAfter429(t *testing.T) {
 		waits = append(waits, d)
 		return nil
 	})
-	s, err := OpenURL(context.Background(), client, srv.URL+"/lichess_db_standard_rated_2026-10.pgn.zst", 0)
+	s, err := OpenURL(context.Background(), client, srv.URL+"/lichess_db_standard_rated_2026-10.pgn.zst", 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ DAYS ?= 3
 lint:
 	@unformatted=$$(gofmt -l .); if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
 	go vet ./...
+	bash .github/scripts/holdout-test.sh
 
 test:
 	go test -race ./...
