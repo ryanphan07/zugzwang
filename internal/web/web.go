@@ -62,6 +62,7 @@ func New(o Options) (http.Handler, error) {
 	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /auth/login", s.login)
 	mux.HandleFunc("GET "+auth.CallbackPath, s.callback)
+	mux.HandleFunc("POST /import", s.reimport)
 	mux.HandleFunc("POST /account/delete", s.deleteAccount)
 	mux.Handle("GET /static/", http.FileServerFS(files))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
@@ -211,23 +212,56 @@ func (s *site) revoke(ctx context.Context, tokens []string) bool {
 	return ok
 }
 
+// postUser is the start of every signed-in POST: the Origin check, then the
+// session. It writes the refusal itself and reports false.
+func (s *site) postUser(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if o := r.Header.Get("Origin"); o != "" && o != s.BaseURL {
+		s.message(w, http.StatusForbidden, "Request refused", "This request did not come from Zugzwang.")
+		return "", false
+	}
+	user, err := s.user(r)
+	if err != nil {
+		s.broken(w, "read session", err)
+		return "", false
+	}
+	if user == "" {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return "", false
+	}
+	return user, true
+}
+
+// reimport runs one site's import again for the signed-in player. The site is
+// a fixed name from the form, never an account name (D10, D78).
+func (s *site) reimport(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.postUser(w, r)
+	if !ok {
+		return
+	}
+	site := r.PostFormValue("site")
+	if site != history.SiteLichess && !(site == history.SiteChessCom && s.IsOwner(user)) {
+		s.message(w, http.StatusBadRequest, "Unknown site", "Zugzwang cannot import that site for you.")
+		return
+	}
+	if s.Importer.Status(user).Active() {
+		s.message(w, http.StatusConflict, "An import is already running", "Wait for it to finish, then retry from your profile.")
+		return
+	}
+	if !s.Importer.Start(user, site) {
+		s.message(w, http.StatusServiceUnavailable, "Many imports are waiting", "The import queue is full. Please try again later.")
+		return
+	}
+	http.Redirect(w, r, "/profile", http.StatusSeeOther)
+}
+
 // deleteAccount is "Sign out and delete my data": stop the import, revoke the
 // token, delete every row, drop the cookie. The rows go even if Lichess does not
 // answer; the page then says the token is still listed there.
 func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	// SameSite=Lax already keeps other sites' posts signed out. This also stops
 	// another port on the same host, which counts as the same site.
-	if o := r.Header.Get("Origin"); o != "" && o != s.BaseURL {
-		s.message(w, http.StatusForbidden, "Request refused", "This request did not come from Zugzwang.")
-		return
-	}
-	user, err := s.user(r)
-	if err != nil {
-		s.broken(w, "read session", err)
-		return
-	}
-	if user == "" {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+	user, ok := s.postUser(w, r)
+	if !ok {
 		return
 	}
 	s.Importer.Cancel(user) // also frees the request slot the revoke needs

@@ -353,3 +353,103 @@ func TestCohortCurveReplacesPersonalOnly(t *testing.T) {
 		t.Errorf("want all 14 cells at mu (tau2 = 0) and none personal:\n%s", page)
 	}
 }
+
+func TestRetryImportRoute(t *testing.T) {
+	w := newWorld(t, "ZZFX_Me")
+	noFollow := func(c *http.Client) *http.Client {
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return c
+	}
+	post := func(c *http.Client, origin, site string) (int, string) {
+		w.t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, w.url+"/import", strings.NewReader(url.Values{"site": {site}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, ""
+	}
+
+	// Signed out: sent home, nothing imported.
+	if status, _ := post(noFollow(w.newBrowser()), "", "lichess"); status != http.StatusSeeOther {
+		t.Errorf("signed-out post = %d, want 303", status)
+	}
+	if paths := w.sites.Paths(); len(paths) != 0 {
+		t.Errorf("a signed-out post called the sites: %v", paths)
+	}
+
+	w.get("/auth/login")
+	page := w.profile()
+	for _, site := range []string{"lichess", "chesscom"} {
+		if !strings.Contains(page, `action="/import"><input type="hidden" name="site" value="`+site+`"><button type="submit">Re-import`) {
+			t.Errorf("no Re-import form for %s", site)
+		}
+	}
+	w.browser = noFollow(w.browser)
+	if status, _ := post(w.browser, "http://localhost:9999", "lichess"); status != http.StatusForbidden {
+		t.Errorf("another origin = %d, want 403", status)
+	}
+	if status, _ := post(w.browser, "", "elsewhere"); status != http.StatusBadRequest {
+		t.Errorf("unknown site = %d, want 400", status)
+	}
+
+	// A Chess.com retry runs Chess.com alone.
+	before := len(w.sites.Paths())
+	if status, _ := post(w.browser, w.url, "chesscom"); status != http.StatusSeeOther {
+		t.Fatalf("retry = %d, want 303", status)
+	}
+	w.profile()
+	for _, p := range w.sites.Paths()[before:] {
+		if strings.Contains(p, "/api/games/") {
+			t.Errorf("a Chess.com retry called Lichess: %s", p)
+		}
+	}
+
+	// While an import is active, a second is refused.
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	w.sites.Override = func(rw http.ResponseWriter, r *http.Request) bool {
+		if strings.HasPrefix(r.URL.Path, "/api/games/") {
+			entered <- struct{}{}
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return true
+		}
+		return false
+	}
+	if status, _ := post(w.browser, "", "lichess"); status != http.StatusSeeOther {
+		t.Fatalf("retry = %d, want 303", status)
+	}
+	<-entered
+	if status, _ := post(w.browser, "", "lichess"); status != http.StatusConflict {
+		t.Errorf("a second import = %d, want 409", status)
+	}
+	close(release)
+	w.profile()
+}
+
+func TestNonOwnerCannotRetryChessCom(t *testing.T) {
+	w := newWorld(t, "someone_else")
+	w.get("/auth/login")
+	page := w.profile()
+	if strings.Contains(strings.Replace(page, affiliation, "", 1), "Chess.com") {
+		t.Error("a non-owner's profile has a Chess.com section")
+	}
+	if !strings.Contains(page, `value="lichess"><button type="submit">Re-import`) {
+		t.Error("no Lichess Re-import form")
+	}
+	before := len(w.sites.Paths())
+	resp, err := w.browser.PostForm(w.url+"/import", url.Values{"site": {"chesscom"}})
+	if status, _ := w.body(resp, err); status != http.StatusBadRequest {
+		t.Errorf("chesscom retry = %d, want 400", status)
+	}
+	if len(w.sites.Paths()) != before {
+		t.Error("a refused retry called a site")
+	}
+}
