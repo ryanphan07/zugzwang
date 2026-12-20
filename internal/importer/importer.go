@@ -79,6 +79,7 @@ func (o Options) IsOwner(userID string) bool {
 
 type job struct {
 	user   string
+	sites  []string // the sites to import, already checked against the owner rule
 	ctx    context.Context
 	cancel context.CancelFunc
 	bytes  atomic.Int64
@@ -117,14 +118,27 @@ func New(ctx context.Context, opts Options) *Importer {
 }
 
 // Start queues an import unless the player already has one waiting or running.
-// It reports false when the queue is full.
-func (im *Importer) Start(user string) bool {
+// With no sites it imports every site that applies to the player (the sign-in
+// callback); named sites import only those. It reports false when the queue is
+// full, a site is unknown, or Chess.com is named for anyone but the owner (D78).
+func (im *Importer) Start(user string, sites ...string) bool {
+	if len(sites) == 0 {
+		sites = []string{history.SiteLichess}
+		if im.opts.IsOwner(user) {
+			sites = append(sites, history.SiteChessCom)
+		}
+	}
+	for _, s := range sites {
+		if s != history.SiteLichess && (s != history.SiteChessCom || !im.opts.IsOwner(user)) {
+			return false
+		}
+	}
 	im.mu.Lock()
 	defer im.mu.Unlock()
 	if j := im.jobs[user]; j != nil && j.get().Active() {
 		return true
 	}
-	j := &job{user: user, status: Status{State: Queued}}
+	j := &job{user: user, sites: sites, status: Status{State: Queued}}
 	j.ctx, j.cancel = context.WithCancel(im.base)
 	select {
 	case im.queue <- j:
@@ -180,11 +194,16 @@ func (im *Importer) run(j *job) {
 	ctx, cancel := context.WithTimeout(j.ctx, maxRunTime)
 	defer cancel()
 	done := Status{State: Finished, Err: map[string]string{}}
-	sites := []struct{ site, name, account string }{{history.SiteLichess, "Lichess", j.user}}
-	if im.opts.IsOwner(j.user) {
-		sites = append(sites, struct{ site, name, account string }{history.SiteChessCom, "Chess.com", im.opts.OwnerChessCom})
+	type target struct{ site, name, account string }
+	var targets []target
+	for _, s := range j.sites {
+		if s == history.SiteChessCom {
+			targets = append(targets, target{s, "Chess.com", im.opts.OwnerChessCom})
+		} else {
+			targets = append(targets, target{s, "Lichess", j.user})
+		}
 	}
-	for _, s := range sites {
+	for _, s := range targets {
 		if ctx.Err() != nil {
 			break
 		}
@@ -290,11 +309,11 @@ func (im *Importer) save(ctx context.Context, user, site, dir string) (int64, er
 func message(err error, site string) string {
 	switch {
 	case errors.Is(err, sources.ErrRateLimited):
-		return site + " is limiting requests right now. Sign in again in a few minutes to retry."
+		return site + " is limiting requests right now. Retry the import in a few minutes."
 	case errors.Is(err, context.DeadlineExceeded):
 		return "The " + site + " import took too long and was stopped."
 	default:
-		return "The " + site + " import did not finish. Sign in again to retry."
+		return "The " + site + " import did not finish. You can retry it."
 	}
 }
 

@@ -251,3 +251,48 @@ func TestOldDownloadsAreCleared(t *testing.T) {
 		t.Errorf("a crashed import's download is still there (%v)", err)
 	}
 }
+
+func TestStartNamedSitesImportsOnlyThem(t *testing.T) {
+	e := setup(t, "ZZFX_Me")
+	e.signIn(t, me)
+	if !e.im.Start(me, "chesscom") {
+		t.Fatal("the owner could not start a Chess.com import")
+	}
+	if s := e.wait(t, me); len(s.Err) != 0 {
+		t.Fatalf("status = %+v", s)
+	}
+	for _, p := range e.sites.Paths() {
+		if strings.Contains(p, "/api/games/") {
+			t.Errorf("a Chess.com retry called Lichess: %s", p)
+		}
+	}
+	if got := e.rows(t); got["chesscom"] != 8 || got["lichess"] != 0 {
+		t.Errorf("rows = %v, want 8 chesscom only", got)
+	}
+
+	before := len(e.sites.Paths())
+	if !e.im.Start(me, "lichess") {
+		t.Fatal("the lichess retry was refused")
+	}
+	for deadline := time.Now().Add(20 * time.Second); e.rows(t)["lichess"] == 0 && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	}
+	for _, p := range e.sites.Paths()[before:] {
+		if strings.Contains(p, "/pub/player/") {
+			t.Errorf("a Lichess retry called Chess.com: %s", p)
+		}
+	}
+}
+
+func TestNonOwnerCannotStartChessCom(t *testing.T) {
+	e := setup(t, "someone_else")
+	e.signIn(t, me)
+	if e.im.Start(me, "chesscom") {
+		t.Error("a non-owner started a Chess.com import")
+	}
+	if e.im.Start(me, "elsewhere") {
+		t.Error("an unknown site was accepted")
+	}
+	if s := e.im.Status(me); s.State != importer.None || len(e.sites.Paths()) != 0 {
+		t.Errorf("a refused Start left state %v and calls %v", s.State, e.sites.Paths())
+	}
+}

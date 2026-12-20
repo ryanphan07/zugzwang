@@ -5,8 +5,9 @@
 {{range .Data.Sections}}
 <section>
 <h2>{{.Title}} <span class="quiet">{{.Account}}</span></h2>
-{{if .Error}}<p class="notice">{{.Error}} <a href="/auth/login">Sign in again</a></p>{{end}}
+{{if .Error}}<p class="notice">{{.Error}} </p><form method="post" action="/import"><input type="hidden" name="site" value="{{.Site}}"><button type="submit">Retry this import</button></form>{{end}}
 {{if .Computed}}<p class="quiet">Updated {{.Computed}}.</p>
+{{if not $.Data.Active}}<form method="post" action="/import"><input type="hidden" name="site" value="{{.Site}}"><button type="submit">Re-import</button></form>{{end}}
 {{range .Speeds}}
 <h3>{{.Name}} <span class="quiet">{{.Games}} games</span></h3>
 {{if .PersonalOnly}}<p class="quiet">personal only; cohort curves arrive after the holdout confirmation</p>{{end}}
@@ -20,7 +21,7 @@
 {{end}}
 {{if .Overlap}}<p class="quiet">{{.Overlap}} games that overlapped another of your games are left out of the second table.</p>{{end}}
 {{end}}
-{{else if not $.Data.Active}}{{if not .Error}}<p>No import has finished yet. <a href="/auth/login">Sign in again</a> to start one.</p>{{end}}{{end}}
+{{else if not $.Data.Active}}{{if not .Error}}<p>No import has finished yet.</p><form method="post" action="/import"><input type="hidden" name="site" value="{{.Site}}"><button type="submit">Retry this import</button></form>{{end}}{{end}}
 </section>
 {{end}}
 <form method="post" action="/account/delete">

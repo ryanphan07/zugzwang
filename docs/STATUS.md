@@ -1,21 +1,24 @@
 # Status
-Last session: 2026-12-19, qt-record-2026-10-family: METRICS rows for the 2026-10 family run (run 50494082880)
+Last session: 2026-12-19, qt-site-retry: per-site retry on the profile (POST /import)
 ## Phase & state
-Z3 started (S1, local only) while Z2's last runs finish. `make serve` runs sign-in, import and profiles; no real sign-in has happened yet. The family job ran on AWS on 2026-10 (run 50494082880); its results are recorded in METRICS.md as discovery results, not confirmed: the holdout has not run.
+Z3 started (S1, local only) while Z2's last runs finish. `make serve` runs sign-in, import and profiles. Z3-S1 sign-in confirmed working by Ryan 2026-12-19: Lichess import of 8008 rows in 9m10s, cell counts identical after delete and sign-in again; the Chess.com import is pending. The family job ran on AWS on 2026-10 (run 50494082880); its results are recorded in METRICS.md as discovery results, not confirmed: the holdout has not run.
 Z1: done (PRs #1, #3, #5). Chess.com OAuth: denied 2026-12-05, D78 is the fallback
 Z2: S1 [x] S2 [x] S3 [Glue blocked, D57] S3b [x] S3c [x] S4a [x] S4b [x] S4c [x] (PR #23 merged, AWS family run recorded) S5 holdout [ ]
-Z3: S1 sign-in and profiles [PR #22 open; Ryan's sign-in pending]  S2 stream, tracker, nudges, Chess.com delay test [ ]  S3 deploy, cohort curves [ ]
+Z3: S1 sign-in and profiles [x] (Lichess confirmed; Chess.com import pending)  S2 stream, tracker, nudges, Chess.com delay test [ ]  S3 deploy, cohort curves [ ]
 
 ## Done this session
-- METRICS.md: rows "Discovery 2026-10:" (sample, funnel, losses per type, family, H1, H2, run time) from run 50494082880, commit 7bfe556. docs/resume_log.md: entry added.
+- internal/importer/importer.go: Start(user, sites...) imports only the named sites (none = all that apply); Chess.com is refused unless IsOwner (D78). Error messages now say "retry", not "sign in again".
+- internal/web/web.go: POST /import (site=lichess|chesscom), signed-in only, Origin check shared with /account/delete via postUser, 400 unknown site, 409 while an import is active, 303 to /profile.
+- internal/web/templates/profile.html: "Retry this import" form on a site's error and on "No import has finished yet"; "Re-import" under Updated (hidden while an import runs).
+- Tests: importer (named site runs only that site, non-owner refused), web (route refusals, retry runs one site, forms per section, none for Chess.com to a non-owner).
 ## Deviations from brief
 - none
 
 ## Checks
-- `make check`: exit 0; ruff pass; pytest 87 passed, 1 skipped (7m28s).
+- `make check`: exit 0; ruff pass; pytest 87 passed, 1 skipped (7m36s); Go tests pass, including the new importer and web tests.
 
 ## Not verified
-- A real Lichess sign-in, import, revoke and profile rebuild (Your steps in PR #22). Import time for a real history. That /api/stream/event accepts challenge:read alone (D79).
+- A real Chess.com import and a real per-site retry click. A one-site retry replaces the page's last status, so another site's earlier error message disappears from it. That /api/stream/event accepts challenge:read alone (D79).
 - Holdout confirmation of every 2026-10 result (Z2-S5). No test covers the zz-spark role's reads of engine/ on real S3 (spark/zugzwang/fs.py).
 - Ryan confirms the ryan-admin access key is inactive (`aws iam list-access-keys --user-name ryan-admin`).
 
