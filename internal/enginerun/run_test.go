@@ -82,17 +82,17 @@ func genMonth(parts, gamesPerPart int, seed uint64) [][]features.Row {
 	return out
 }
 
-func seedMonth(t *testing.T, fake *fakes3.Server, parts [][]features.Row) {
+func seedMonth(t *testing.T, fake *fakes3.Server, m string, parts [][]features.Row) {
 	t.Helper()
 	for i, rows := range parts {
 		var buf bytes.Buffer
 		if err := parquet.Write(&buf, rows); err != nil {
 			t.Fatal(err)
 		}
-		fake.Seed(fmt.Sprintf("parquet/month=%s/part-%05d.parquet", month, i), buf.Bytes())
+		fake.Seed(fmt.Sprintf("parquet/month=%s/part-%05d.parquet", m, i), buf.Bytes())
 	}
-	fake.Seed("parquet/month="+month+"/_parse_stats.json", []byte("{}"))
-	fake.Seed("parquet/month="+month+"/_SUCCESS", nil)
+	fake.Seed("parquet/month="+m+"/_parse_stats.json", []byte("{}"))
+	fake.Seed("parquet/month="+m+"/_SUCCESS", nil)
 }
 
 func store(t *testing.T, fake *fakes3.Server, prefix string) *s3sink.S3 {
@@ -214,7 +214,7 @@ func newEnv(t *testing.T, parts [][]features.Row) env {
 	fake := fakes3.New(t, bucket)
 	fake.PageSize = 7 // exercise list paging
 	if parts != nil {
-		seedMonth(t, fake, parts)
+		seedMonth(t, fake, month, parts)
 	}
 	return env{fake: fake, lambda: newFakeLambda(t, store(t, fake, "parquet"))}
 }
@@ -465,6 +465,92 @@ func TestSampleRefusesWithoutProbeOrWithZeroN(t *testing.T) {
 	}
 	if e.lambda.count(OpLabel) != 0 {
 		t.Error("a refused sample labelled losses")
+	}
+}
+
+// holdoutOpts is the holdout sample over parts seeded under the holdout month (D77).
+func (e env) holdoutOpts(t *testing.T) Options {
+	opts := e.opts(t, ModeSample, 4)
+	opts.Month, opts.Holdout = HoldoutMonth, true
+	opts.Engine = store(t, e.fake, "engine/month="+HoldoutMonth)
+	opts.Parts = store(t, e.fake, "parquet/month="+HoldoutMonth)
+	opts.Labels = store(t, e.fake, "engine/month="+HoldoutMonth+"/labels")
+	opts.Discovery = store(t, e.fake, "engine/month="+DiscoveryMonth)
+	return opts
+}
+
+func TestHoldoutFlagValidation(t *testing.T) {
+	tests := []struct {
+		name  string
+		mode  Mode
+		month string
+		flag  bool
+		want  string // "" means accepted
+	}{
+		{"sample of the holdout month", ModeSample, HoldoutMonth, true, ""},
+		{"holdout month without the flag", ModeSample, HoldoutMonth, false, "is the holdout month"},
+		{"probe of the holdout month", ModeProbe, HoldoutMonth, true, "mode sample and month 2026-11 only"},
+		{"check with the flag", ModeCheck, HoldoutMonth, true, "mode sample and month 2026-11 only"},
+		{"flag on the discovery month", ModeSample, DiscoveryMonth, true, "mode sample and month 2026-11 only"},
+		{"flag on another month", ModeSample, "2026-12", true, "mode sample and month 2026-11 only"},
+	}
+	e := newEnv(t, nil)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := e.holdoutOpts(t)
+			opts.Mode, opts.Month, opts.Holdout = tt.mode, tt.month, tt.flag
+			err := validate(&opts)
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("err = %v, want %q", err, tt.want)
+			}
+		})
+	}
+	opts := e.holdoutOpts(t)
+	opts.Discovery = nil
+	if err := validate(&opts); err == nil || !strings.Contains(err.Error(), "discovery month's engine store") {
+		t.Errorf("no discovery store: err = %v", err)
+	}
+}
+
+// The holdout sample takes N and K from the 2026-10 probe, never from a probe
+// of its own month, and records where they came from (D77).
+func TestHoldoutSampleUsesTheDiscoveryProbe(t *testing.T) {
+	parts := genMonth(3, 500, 21)
+	e := newEnv(t, nil)
+	seedMonth(t, e.fake, HoldoutMonth, parts)
+
+	// A probe under the holdout month (N = 100) must not be read.
+	decoy, _ := json.Marshal(Stats{Sample: &SampleInputs{PerLossGBs: SampleBudgetGBs / SampleMargin / 100, P99Seconds: 3}})
+	e.fake.Seed("engine/month="+HoldoutMonth+"/probe/"+StatsFile, decoy)
+	if _, err := Run(context.Background(), e.holdoutOpts(t)); err == nil || !strings.Contains(err.Error(), "probe") {
+		t.Fatalf("no 2026-10 probe stats: err = %v", err)
+	}
+
+	g := SampleBudgetGBs / SampleMargin / 400 // N = 400; p99 90 s: k = 5
+	probe, _ := json.Marshal(Stats{Mode: ModeProbe, Sample: &SampleInputs{PerLossGBs: g, P99Seconds: 90, FromProbeRun: "abc"}})
+	e.fake.Seed("engine/month="+DiscoveryMonth+"/probe/"+StatsFile, probe)
+	st, err := Run(context.Background(), e.holdoutOpts(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Month != HoldoutMonth || st.Selected != 400 || st.ShardSize != 5 {
+		t.Errorf("month %s selected %d k %d, want %s, 400 and 5", st.Month, st.Selected, st.ShardSize, HoldoutMonth)
+	}
+	body, ok := e.fake.Object("engine/month=" + HoldoutMonth + "/sample/" + StatsFile)
+	if !ok {
+		t.Fatal("no sample stats under the holdout month")
+	}
+	var saved Stats
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if in := saved.Sample; in == nil || in.NSourceMonth != "2026-10" || in.N != 400 || in.PerLossGBs != g || in.FromProbeRun != "abc" {
+		t.Errorf("recorded sample inputs %+v", saved.Sample)
+	}
+	for _, k := range e.fake.Keys() {
+		if strings.HasPrefix(k, "engine/month="+DiscoveryMonth+"/") && !strings.HasSuffix(k, "/probe/"+StatsFile) {
+			t.Errorf("the holdout run wrote %s", k)
+		}
 	}
 }
 

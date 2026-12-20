@@ -33,8 +33,12 @@ const (
 	ModeSample Mode = "sample" // the N losses with the smallest ranks, N from the probe (D66)
 )
 
-// HoldoutMonth is refused without AllowHoldout (D23).
-const HoldoutMonth = "2026-11"
+// HoldoutMonth is refused without Options.Holdout (D23). Its sample takes N
+// from DiscoveryMonth's probe: it has no probe of its own (D77).
+const (
+	HoldoutMonth   = "2026-11"
+	DiscoveryMonth = "2026-10"
+)
 
 // DefaultCapGBs is the circuit breaker: a run stops before the month's
 // recorded billed GB-s (select and label, every mode) could pass it (D64).
@@ -84,12 +88,15 @@ type Options struct {
 	// Check mode: the parser's fixture rows and the golden labels file.
 	Fixtures []features.Row
 	Golden   []byte
-	// AllowHoldout lets Month be the holdout month (Z2-S5 only).
-	AllowHoldout bool
-	CapGBs       float64                         // <= 0 means DefaultCapGBs
-	Backoff      func(attempt int) time.Duration // nil means backoff
-	TempDir      string                          // local staging for the labels Parquet
-	Log          io.Writer                       // progress: counts only; nil discards
+	// Holdout runs the holdout month's sample, and nothing else (D77).
+	// Discovery is then s3://<bucket>/engine/month=<DiscoveryMonth>/, whose
+	// probe stats give N.
+	Holdout   bool
+	Discovery Store
+	CapGBs    float64                         // <= 0 means DefaultCapGBs
+	Backoff   func(attempt int) time.Duration // nil means backoff
+	TempDir   string                          // local staging for the labels Parquet
+	Log       io.Writer                       // progress: counts only; nil discards
 }
 
 // DefaultConcurrency fits the account's measured unreserved concurrency of 10
@@ -118,6 +125,8 @@ type SampleInputs struct {
 	Margin       float64 `json:"margin"`
 	ProbeLosses  int     `json:"probe_labelled"`
 	FromProbeRun string  `json:"from"`
+	// NSourceMonth is the month whose probe gave N, when it is not the run's own (D77).
+	NSourceMonth string `json:"n_source_month,omitempty"`
 }
 
 // Stats is a run's _engine_stats.json: counts, seconds, GB-s and hashes only.
@@ -242,9 +251,16 @@ func Run(ctx context.Context, opts Options) (Stats, error) {
 		size = ProbeSize
 		st.ShardSize = 1
 	case ModeSample:
-		in, err := readProbe(ctx, opts.Engine)
+		probes := opts.Engine
+		if opts.Holdout {
+			probes = opts.Discovery
+		}
+		in, err := readProbe(ctx, probes)
 		if err != nil {
 			return st, err
+		}
+		if opts.Holdout {
+			in.NSourceMonth = DiscoveryMonth
 		}
 		size, st.ShardSize, st.Sample = in.N, in.ShardSize, &in
 	case ModeCheck:
@@ -322,8 +338,11 @@ func validate(opts *Options) error {
 	if _, err := time.Parse("2006-01", opts.Month); err != nil || len(opts.Month) != 7 {
 		return fmt.Errorf("month must be YYYY-MM")
 	}
-	if opts.Month == HoldoutMonth && !opts.AllowHoldout {
+	if opts.Month == HoldoutMonth && !opts.Holdout {
 		return fmt.Errorf("%s is the holdout month (D23)", HoldoutMonth)
+	}
+	if opts.Holdout && (opts.Month != HoldoutMonth || opts.Mode != ModeSample) {
+		return fmt.Errorf("the holdout flag is for mode sample and month %s only (D77)", HoldoutMonth)
 	}
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = DefaultConcurrency
@@ -344,6 +363,8 @@ func validate(opts *Options) error {
 		return errors.New("probe and sample need the parsed parts")
 	case opts.Mode == ModeSample && opts.Labels == nil:
 		return errors.New("sample needs the labels store")
+	case opts.Holdout && opts.Discovery == nil:
+		return errors.New("the holdout sample needs the discovery month's engine store")
 	}
 	return nil
 }

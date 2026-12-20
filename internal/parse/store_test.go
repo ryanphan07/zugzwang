@@ -47,7 +47,7 @@ func serveMonth(t *testing.T, pgn []byte) string {
 
 func openMonth(t *testing.T, url string) *sample.Stream {
 	t.Helper()
-	s, err := sample.OpenURL(context.Background(), sources.New("dev@zugzwang.test"), url, 0)
+	s, err := sample.OpenURL(context.Background(), sources.New("dev@zugzwang.test"), url, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}

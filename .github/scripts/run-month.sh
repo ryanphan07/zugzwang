@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Used by .github/workflows/run-month.yml (D46).
+# Used by .github/workflows/run-month.yml (D46) and run-holdout.yml (D76).
 #   check: validate MONTH, DAYS and TASK_ID; refuse the holdout month (D23).
 #   run:   start the zz-parse task (unless TASK_ID is set), poll it once a
 #          minute until it stops, and exit 1 unless the container exited 0.
+#   start: start the task and exit 0 without waiting; the job summary gets the
+#          commands that check on it.
+# ZZ_HOLDOUT=1, set by run-holdout.yml only, makes check accept the holdout
+# month and nothing else, and passes -holdout to the parser.
 # zz-apply sessions last at most an hour, and a month runs for hours, so the
 # poll re-assumes zz-apply with a fresh GitHub OIDC token every 45 minutes.
 # Output carries IDs, counts and statuses only.
@@ -15,7 +19,12 @@ check() {
     echo "::error::month must be YYYY-MM"
     exit 1
   fi
-  if [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
+  if [[ ${ZZ_HOLDOUT:-} == 1 ]]; then
+    if [[ $MONTH != "$HOLDOUT_MONTH" ]]; then
+      echo "::error::ZZ_HOLDOUT=1 accepts the holdout month $HOLDOUT_MONTH only (D76)"
+      exit 1
+    fi
+  elif [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
     echo "::error::$HOLDOUT_MONTH is the holdout month (D23); this workflow refuses it."
     exit 1
   fi
@@ -61,11 +70,11 @@ start_task() {
     echo "::error::could not find exactly one zz-data-* bucket, the public subnets and the zz-parse security group; has terraform.yml applied?"
     exit 1
   fi
-  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$bucket" '{containerOverrides: [{
+  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$bucket" --arg h "${ZZ_HOLDOUT:-}" '{containerOverrides: [{
     name: "parser",
     command: (["parse",
       "-in", "https://database.lichess.org/standard/lichess_db_standard_rated_\($m).pgn.zst",
-      "-out", "s3://\($b)/parquet/month=\($m)"] + (if $d == "" then [] else ["-days", $d] end))
+      "-out", "s3://\($b)/parquet/month=\($m)"] + (if $d == "" then [] else ["-days", $d] end) + (if $h == "1" then ["-holdout"] else [] end))
   }]}')
   arn=$(aws ecs run-task --cluster zz --task-definition zz-parse --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=ENABLED}" \
@@ -101,6 +110,23 @@ wait_task() {
   done
 }
 
+# Copy-paste commands for a task nobody waits for. They look the bucket up, so
+# the summary does not show its name.
+start_summary() {
+  local region="--region ${AWS_REGION:?}"
+  {
+    echo "### zz-parse task for $MONTH: started, not waited for"
+    echo
+    echo "Task ID: \`$TASK_ID\`. Its own cap is 20 hours (D49). To check on it:"
+    echo
+    echo '```'
+    echo "aws ecs describe-tasks $region --cluster zz --tasks $TASK_ID --query 'tasks[0].[lastStatus, containers[0].exitCode, stoppedReason]' --output text"
+    echo "bucket=\$(aws s3api list-buckets --query \"Buckets[?starts_with(Name, 'zz-data-')].Name\" --output text)"
+    echo "aws s3 ls $region \"s3://\$bucket/parquet/month=$MONTH/_SUCCESS\""
+    echo '```'
+  } >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+}
+
 case ${1:-} in
 check) check ;;
 run)
@@ -108,8 +134,13 @@ run)
   [[ -n $TASK_ID ]] || start_task
   wait_task
   ;;
+start)
+  check
+  start_task
+  start_summary
+  ;;
 *)
-  echo "usage: run-month.sh check|run" >&2
+  echo "usage: run-month.sh check|run|start" >&2
   exit 2
   ;;
 esac

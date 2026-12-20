@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Used by .github/workflows/run-spark.yml (D70).
+# Used by .github/workflows/run-spark.yml (D70) and run-holdout.yml (D76).
 #   check: validate MONTH, JOB, DAYS, OVERWRITE and TASK_ID; refuse the holdout
 #          month (D23), overwrite=true together with days (D71) and job=family
 #          together with days (D73: the labels cover a full month only).
@@ -10,6 +10,13 @@
 #          stage counts to the job summary and, for a full month, check the
 #          Athena tables' counts against them. With JOB=family, write the
 #          family's counts and results and the H1/H2 rows instead (D73).
+#   holdout: run-holdout.yml's Spark steps for STAGE (D76). analyze: the month
+#          job, wait for the engine sample's labels, the family job, the confirm
+#          job; family or confirm: that job alone. A job whose marker exists is
+#          skipped and only its summary is written again. One wait budget covers
+#          the whole chain.
+# ZZ_HOLDOUT=1, set by run-holdout.yml only, makes check accept the holdout
+# month and nothing else, and passes --holdout to the month and family jobs.
 # Where the task writes (D71): results/month=M/ for a full month, results/smoke/
 # month=M/days=N/ for a days run. find_bucket computes RESULTS by the same rule
 # as results_dir() in spark/zugzwang/month.py; keep the two identical. A full
@@ -30,7 +37,8 @@ CLUSTER=zz
 FAMILY=zz-spark
 MAX_HOURS=10      # keep in step with spark_max_hours in infra/main/ecs.tf
 TASK_VCPU=4       # the zz-spark task definition's cpu, for vCPU-hours
-WAIT_MINUTES=345  # under the workflow's 360-minute job timeout
+WAIT_MINUTES=345  # for the whole script, under the workflow's 360-minute job timeout
+REFRESHED=0       # $SECONDS at the last credential refresh; the workflow's are fresh at the start
 WORKGROUP=zz
 SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/stdout}
 
@@ -39,8 +47,17 @@ check() {
     echo "::error::month must be YYYY-MM"
     exit 1
   fi
-  if [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
+  if [[ ${ZZ_HOLDOUT:-} == 1 ]]; then
+    if [[ $MONTH != "$HOLDOUT_MONTH" ]]; then
+      echo "::error::ZZ_HOLDOUT=1 accepts the holdout month $HOLDOUT_MONTH only (D76)"
+      exit 1
+    fi
+  elif [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
     echo "::error::$HOLDOUT_MONTH is the holdout month (D23); this workflow refuses it."
+    exit 1
+  fi
+  if [[ ${ZZ_HOLDOUT:-} == 1 && ! ${STAGE:-} =~ ^(analyze|family|confirm)$ ]]; then
+    echo "::error::stage must be analyze, family or confirm"
     exit 1
   fi
   if [[ ${JOB:-month} != month && ${JOB:-month} != family ]]; then
@@ -90,6 +107,28 @@ refresh_credentials() {
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 }
 
+refresh_if_due() {
+  if ((SECONDS - REFRESHED > 45 * 60)); then
+    refresh_credentials
+    REFRESHED=$SECONDS
+  fi
+}
+
+out_of_time() {
+  ((SECONDS > WAIT_MINUTES * 60))
+}
+
+# Whether one S3 key exists. A failed call ends the script instead of reading as "no".
+exists() {
+  local key
+  key=$(aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$1" --max-keys 1 --no-paginate \
+    --query 'Contents[0].Key' --output text) || {
+    echo "::error::could not list $1 in the data bucket"
+    exit 1
+  }
+  [[ -n $key && $key != None ]]
+}
+
 find_bucket() {
   local name
   name=$(aws s3api list-buckets --query "Buckets[?starts_with(Name, 'zz-data-')].Name" --output text)
@@ -126,7 +165,11 @@ start_task() {
   fi
   n=$(running "$FAMILY")
   if ((n > 0)); then
-    echo "::error::a $FAMILY task is already running; rerun with its task_id to wait for it"
+    if [[ ${ZZ_HOLDOUT:-} == 1 ]]; then
+      echo "::error::a $FAMILY task is already running; dispatch the stage again when it has stopped"
+    else
+      echo "::error::a $FAMILY task is already running; rerun with its task_id to wait for it"
+    fi
     exit 1
   fi
   subnets=$(aws ec2 describe-subnets --filters "Name=tag:Name,Values=zz-public-*" \
@@ -137,9 +180,11 @@ start_task() {
     echo "::error::could not find the public subnets and the zz-parse security group; has terraform.yml applied?"
     exit 1
   fi
-  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" --arg o "${OVERWRITE:-false}" --arg j "${JOB:-month}" '{containerOverrides: [{
+  overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" --arg o "${OVERWRITE:-false}" --arg j "${JOB:-month}" --arg h "${ZZ_HOLDOUT:-}" '{containerOverrides: [{
     name: "spark",
-    command: ((if $j == "family" then ["--job", $j] else [] end) + ["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end) + (if $o == "true" then ["--overwrite"] else [] end))
+    command: (if $j == "confirm" then ["--job", $j, "--data", "s3a://\($b)"] else
+      (if $j == "family" then ["--job", $j] else [] end) + ["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end) + (if $o == "true" then ["--overwrite"] else [] end) + (if $h == "1" then ["--holdout"] else [] end)
+    end)
   }]}')
   arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$FAMILY" --launch-type FARGATE \
     --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$sg],assignPublicIp=ENABLED}" \
@@ -160,12 +205,11 @@ epoch() {
 }
 
 wait_task() {
-  local refreshed=$SECONDS waited=$SECONDS status last exit_code reason started stopped secs vcpu_h
+  local status last exit_code reason started stopped secs vcpu_h next
+  next="rerun with task_id=$TASK_ID to keep waiting"
+  [[ ${ZZ_HOLDOUT:-} != 1 ]] || next="dispatch stage=$STAGE again when task $TASK_ID has stopped"
   while :; do
-    if ((SECONDS - refreshed > 45 * 60)); then
-      refresh_credentials
-      refreshed=$SECONDS
-    fi
+    refresh_if_due
     status=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ID" \
       --query 'tasks[0].[lastStatus, containers[0].exitCode, startedAt, stoppedAt, stoppedReason]' --output text)
     IFS=$'\t' read -r last exit_code started stopped reason <<<"$status"
@@ -193,8 +237,8 @@ wait_task() {
       echo "::error::task $TASK_ID is past its ${MAX_HOURS}-hour cap plus 15 minutes; stopping it"
       aws ecs stop-task --cluster "$CLUSTER" --task "$TASK_ID" --reason "run-spark: past the cap" >/dev/null
     fi
-    if ((SECONDS - waited > WAIT_MINUTES * 60)); then
-      echo "::error::still $last after $WAIT_MINUTES minutes; rerun with task_id=$TASK_ID to keep waiting (the task's own cap is $MAX_HOURS hours)"
+    if out_of_time; then
+      echo "::error::still $last after $WAIT_MINUTES minutes; $next (the task's own cap is $MAX_HOURS hours)"
       exit 1
     fi
     echo "$(date -u +%H:%M) $last"
@@ -289,6 +333,7 @@ reconcile() {
 # value that does not exist.
 family_results() {
   local label="discovery month, not confirmed"
+  [[ ${ZZ_HOLDOUT:-} != 1 ]] || label="holdout month; verdicts are in the confirmation table"
   aws s3api head-object --bucket "$BUCKET" --key "$PREFIX/_FAMILY_SUCCESS" >/dev/null || {
     echo "::error::$RESULTS/_FAMILY_SUCCESS is missing after a successful run"
     exit 1
@@ -327,6 +372,72 @@ family_results() {
   } | tee -a "$SUMMARY"
 }
 
+# The confirmation table (D76): both months side by side, from results/confirmation.json.
+confirm_results() {
+  aws s3 cp "s3://$BUCKET/results/confirmation.json" confirmation.json --only-show-errors
+  {
+    echo "#### Confirmation (D25): meaningful in both months, in the same direction"
+    echo
+    echo "Secondary rows are exploratory (docs/analysis-plan.md): no Holm p, never confirmed. null: missing or not estimable."
+    echo
+    echo "| group | test | discovery estimate | 95% CI | Holm p | meaningful | holdout estimate | 95% CI | Holm p | meaningful | confirmed |"
+    echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    jq -r '
+      def side: "\(.estimate) | [\(.ci_low), \(.ci_high)] | \(.p_holm) | \(.meaningful)";
+      . as $c | ("primary", "loss_types", "secondary") as $g | $c[$g][]
+      | "| \($g) | \(.name | gsub("\\|"; " ")) | \(.discovery | side) | \(.holdout | side) | \(.confirmed) |"' confirmation.json
+    echo
+  } | tee -a "$SUMMARY"
+}
+
+# Runs one job of the holdout chain unless the marker it writes exists (D76).
+holdout_job() {
+  JOB=$1
+  TASK_ID=""
+  if [[ -n ${2:-} ]] && exists "$PREFIX/$2"; then
+    echo "::notice::$PREFIX/$2 exists; skipping the $JOB job"
+    return
+  fi
+  start_task
+  wait_task
+}
+
+# The engine job of the same workflow run writes the labels' _SUCCESS last (D64).
+wait_labels() {
+  until exists "engine/month=$MONTH/labels/_SUCCESS"; do
+    if out_of_time; then
+      echo "::error::no engine labels after $WAIT_MINUTES minutes; when the engine job has finished, dispatch stage=family, then stage=confirm"
+      exit 1
+    fi
+    echo "$(date -u +%H:%M) waiting for engine/month=$MONTH/labels/_SUCCESS"
+    sleep 60
+    refresh_if_due
+  done
+}
+
+holdout() {
+  if [[ ${ZZ_HOLDOUT:-} != 1 ]]; then
+    echo "::error::the holdout steps run from run-holdout.yml only (D76)"
+    exit 1
+  fi
+  check
+  find_bucket
+  if [[ $STAGE == analyze ]]; then
+    holdout_job month _SUCCESS
+    stage_counts
+    reconcile
+    wait_labels
+  fi
+  if [[ $STAGE != confirm ]]; then
+    holdout_job family _FAMILY_SUCCESS
+    family_results
+  fi
+  if [[ $STAGE != family ]]; then
+    holdout_job confirm
+    confirm_results
+  fi
+}
+
 case ${1:-} in
 check) check ;;
 run)
@@ -341,8 +452,9 @@ run)
     [[ -n $DAYS ]] || reconcile
   fi
   ;;
+holdout) holdout ;;
 *)
-  echo "usage: run-spark.sh check|run" >&2
+  echo "usage: run-spark.sh check|run|holdout" >&2
   exit 2
   ;;
 esac

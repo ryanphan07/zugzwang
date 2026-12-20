@@ -1,0 +1,142 @@
+name: Run holdout
+
+# D76, D77. The only workflow that accepts the holdout month, 2026-11 (D23).
+# The month is fixed here; run-month, run-engine and run-spark keep refusing
+# it, because only this file sets ZZ_HOLDOUT=1 for their scripts.
+#
+#   parse    starts the zz-parse task and ends; the task runs for hours under
+#            its own cap (D49).
+#   analyze  two jobs at once: the engine sample on Lambda, and on zz-spark
+#            the month job, then (once the labels exist) the family job and
+#            the confirmation. Both jobs reach the aws-apply gate together,
+#            so one approval in Review deployments starts both.
+#   family, confirm  that one job alone, to recover a chain that ran out of time.
+#
+# Every stage first requires the discovery month to be final (METRICS.md rows
+# and results/month=2026-10/_FAMILY_SUCCESS); run-holdout.sh has all the gates.
+# A rerun of analyze resumes the engine shards (D64) and skips finished jobs.
+# Cancelling this workflow stops no AWS task (D68).
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "parse (evening), then analyze (once the parse has finished). family and confirm are for recovery."
+        required: true
+        type: choice
+        options: [parse, analyze, family, confirm]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-holdout
+  cancel-in-progress: false
+
+# ZZ_APPLY_ROLE_ARN belongs to the aws-apply environment, so only steps of jobs
+# that declare it can read it: never move it up here.
+env:
+  AWS_REGION: us-east-2
+  ZZ_HOLDOUT: "1"
+  MONTH: "2026-11"
+  STAGE: ${{ inputs.stage }}
+  # The whole month, one new task per job, nothing replaced.
+  DAYS: ""
+  TASK_ID: ""
+  OVERWRITE: "false"
+  CONCURRENCY: ""
+
+jobs:
+  parse:
+    if: inputs.stage == 'parse'
+    runs-on: ubuntu-latest
+    environment: aws-apply
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-holdout.sh check
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          role-session-name: zz-run-holdout-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Gate
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-holdout.sh gate
+      - name: Start the parse and leave it running
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-month.sh start
+
+  engine:
+    if: inputs.stage == 'analyze'
+    runs-on: ubuntu-latest
+    environment: aws-apply
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MODE: sample
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-holdout.sh check
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          role-session-name: zz-run-holdout-engine-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Gate
+        id: gate
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-holdout.sh gate
+      - name: Label the holdout sample on Lambda
+        if: steps.gate.outputs.labels_done != 'true'
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-engine.sh run
+
+  spark:
+    if: inputs.stage != 'parse'
+    runs-on: ubuntu-latest
+    environment: aws-apply
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check inputs
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-holdout.sh check
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+          role-session-name: zz-run-holdout-spark-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+      - name: Gate
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash .github/scripts/run-holdout.sh gate
+      - name: Run the Spark jobs, then the confirmation
+        working-directory: ${{ runner.temp }}
+        env:
+          APPLY_ROLE: ${{ vars.ZZ_APPLY_ROLE_ARN }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/run-spark.sh" holdout

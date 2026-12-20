@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Used by .github/workflows/run-engine.yml (D64).
+# Used by .github/workflows/run-engine.yml (D64) and run-holdout.yml (D76).
 #   check: validate MODE, MONTH and CONCURRENCY; refuse the holdout month (D23).
 #   run:   find the zz-data-* bucket and run `zugzwang engine-run`.
+# ZZ_HOLDOUT=1, set by run-holdout.yml only, makes check accept the holdout
+# month's sample and nothing else, and passes -holdout: N from the 2026-10
+# probe (D77).
 # zz-apply sessions last at most an hour and a sample runs for hours, so the
 # Go SDK assumes zz-apply itself from a GitHub OIDC token file (web identity),
 # which a background loop rewrites every 4 minutes; the SDK re-reads it each
@@ -19,7 +22,16 @@ check() {
     echo "::error::month must be YYYY-MM"
     exit 1
   fi
-  if [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
+  if [[ ${ZZ_HOLDOUT:-} == 1 ]]; then
+    if [[ $MONTH != "$HOLDOUT_MONTH" ]]; then
+      echo "::error::ZZ_HOLDOUT=1 accepts the holdout month $HOLDOUT_MONTH only (D76)"
+      exit 1
+    fi
+    if [[ $MODE != sample ]]; then
+      echo "::error::the holdout month has no $MODE run: its N comes from the discovery probe (D77)"
+      exit 1
+    fi
+  elif [[ $MONTH == "$HOLDOUT_MONTH" ]]; then
     echo "::error::$HOLDOUT_MONTH is the holdout month (D23); this workflow refuses it."
     exit 1
   fi
@@ -59,7 +71,7 @@ run() {
     AWS_ROLE_ARN="$APPLY_ROLE" AWS_WEB_IDENTITY_TOKEN_FILE="$TOKEN_FILE" \
     AWS_ROLE_SESSION_NAME="zz-run-engine-$GITHUB_RUN_ID" \
     "$RUNNER_TEMP/zugzwang" engine-run -mode "$MODE" -month "$MONTH" -bucket "$bucket" \
-    ${CONCURRENCY:+-concurrency "$CONCURRENCY"} | tee "$RUNNER_TEMP/engine-run.txt"
+    ${CONCURRENCY:+-concurrency "$CONCURRENCY"} ${ZZ_HOLDOUT:+-holdout} | tee "$RUNNER_TEMP/engine-run.txt"
 
   {
     echo "### engine-run $MODE $MONTH"
