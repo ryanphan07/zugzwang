@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -33,7 +34,12 @@ type fakeSites struct {
 	paths    []string
 	tooMany  int  // answer this many requests with 429 first
 	otherAcc bool // serve an archive list that names another account
+	uuidLink bool // serve Chess.com PGNs whose Link header is a UUID, as the live API now does
+	flaky    int  // reset the Lichess export this many times before answering
+	status   int  // answer the Lichess export with this status instead
 }
+
+var linkValue = regexp.MustCompile(`(\[Link \\"https://www\.chess\.com/game/live/)(\d+)(\\"\])`)
 
 func (f *fakeSites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
@@ -64,6 +70,21 @@ func (f *fakeSites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if q.Get("clocks") != "true" || q.Get("opening") != "true" || q.Get("rated") != "true" || r.Header.Get("Accept") != "application/x-chess-pgn" {
 			f.t.Errorf("lichess export request lacks clocks, opening, rated or Accept: %s", r.URL)
 		}
+		f.mu.Lock()
+		reset := f.flaky > 0
+		if reset {
+			f.flaky--
+		}
+		f.mu.Unlock()
+		if f.status != 0 {
+			w.WriteHeader(f.status)
+			return
+		}
+		if reset {
+			w.Write([]byte("[Event \"partial")) // a half-sent body, then a dropped connection
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
 		file = "lichess/export.pgn"
 	default:
 		http.NotFound(w, r)
@@ -72,6 +93,9 @@ func (f *fakeSites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	data, err := os.ReadFile(filepath.Join("../../testdata/history", file))
 	if err != nil {
 		f.t.Fatal(err)
+	}
+	if f.uuidLink {
+		data = linkValue.ReplaceAll(data, []byte(`${1}00000000-0000-0000-0000-${2}${3}`))
 	}
 	w.Write(data)
 }
@@ -351,4 +375,104 @@ func TestArchiveSavedVerbatim(t *testing.T) {
 	if !bytes.Equal(got, want) {
 		t.Error("saved archive differs from the response")
 	}
+}
+
+// Chess.com's live PGN carries a UUID Link, so the game ID comes from the
+// archive entry's url; the rows must equal those of the numeric-Link shape.
+func TestChessComUUIDLink(t *testing.T) {
+	run := func(uuid bool) map[string]features.Row {
+		f := &fakeSites{t: t, uuidLink: uuid}
+		client, _, base := setup(t, f)
+		dataDir := t.TempDir()
+		res, err := Run(context.Background(), client, opts(SiteChessCom, base, dataDir))
+		if err != nil {
+			t.Fatalf("uuid=%t: %v", uuid, err)
+		}
+		if res.Stats.ParseErrors != 0 {
+			t.Errorf("uuid=%t: %d parse errors", uuid, res.Stats.ParseErrors)
+		}
+		rows, _ := readParquet(t, res.OutDir)
+		return rows
+	}
+	want, got := run(false), run(true)
+	if len(got) == 0 || !reflect.DeepEqual(want, got) {
+		t.Errorf("rows differ with a UUID Link: %d rows, want %d", len(got), len(want))
+	}
+}
+
+func TestWithLink(t *testing.T) {
+	const url = "https://www.chess.com/game/live/123"
+	for _, tt := range []struct{ name, in, url, want string }{
+		{"replaces a UUID", "[Event \"x\"]\n[Link \"https://www.chess.com/game/live/aaaa-bbbb\"]\n\n1. e4", url, "[Link \"" + url + "\"]\n[Event \"x\"]\n\n1. e4"},
+		{"adds a missing Link", "[Event \"x\"]\n\n1. e4", url, "[Link \"" + url + "\"]\n[Event \"x\"]\n\n1. e4"},
+		{"odd url leaves the PGN", "[Event \"x\"]\n\n1. e4", "https://example.com/\"]", "[Event \"x\"]\n\n1. e4"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := withLink(tt.in, tt.url); got != tt.want {
+				t.Errorf("got %q", got)
+			}
+		})
+	}
+}
+
+func lichessRun(t *testing.T, f *fakeSites) (Result, error, []time.Duration, []string) {
+	t.Helper()
+	f.t = t
+	client, _, base := setup(t, f)
+	var waits []time.Duration
+	o := opts(SiteLichess, base, t.TempDir())
+	o.Sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+	res, err := Run(context.Background(), client, o)
+	return res, err, waits, f.requests()
+}
+
+func TestLichessRetriesTransportErrors(t *testing.T) {
+	res, err, waits, paths := lichessRun(t, &fakeSites{flaky: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 2 || !reflect.DeepEqual(waits, []time.Duration{5 * time.Second}) {
+		t.Errorf("requests %d, waits %v", len(paths), waits)
+	}
+	if res.Stats.GamesRead == 0 {
+		t.Error("no games parsed after the retry")
+	}
+	partial, _ := filepath.Glob(filepath.Join(filepath.Dir(res.OutDir), ".download-*"))
+	if len(partial) != 0 {
+		t.Errorf("partial files left: %v", partial)
+	}
+}
+
+func TestLichessGivesUpAfterThreeAttempts(t *testing.T) {
+	_, err, waits, paths := lichessRun(t, &fakeSites{flaky: 99})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if len(paths) != 3 || !reflect.DeepEqual(waits, []time.Duration{5 * time.Second, 15 * time.Second}) {
+		t.Errorf("requests %d, waits %v", len(paths), waits)
+	}
+}
+
+func TestLichessRetriesServerErrorsOnly(t *testing.T) {
+	for _, tt := range []struct {
+		status, requests int
+	}{{http.StatusBadGateway, 3}, {http.StatusNotFound, 1}, {http.StatusUnauthorized, 1}} {
+		_, err, _, paths := lichessRun(t, &fakeSites{status: tt.status})
+		if err == nil || len(paths) != tt.requests {
+			t.Errorf("status %d: err %v, %d requests, want %d", tt.status, err, len(paths), tt.requests)
+		}
+	}
+}
+
+func TestLichessNeverRetriesRateLimit(t *testing.T) {
+	_, err, waits, paths := lichessRun(t, &fakeSites{tooMany: 99})
+	if !errors.Is(err, sources.ErrRateLimited) {
+		t.Fatalf("err = %v", err)
+	}
+	for _, w := range waits {
+		if w == 5*time.Second || w == 15*time.Second {
+			t.Errorf("retry wait %v after a 429", w)
+		}
+	}
+	_ = paths
 }
