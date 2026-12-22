@@ -25,12 +25,12 @@ type playerState struct {
 // Counts are games since the tracker started, each counted once, on the
 // player's own row (Unpaired and Rejected excepted).
 type Counts struct {
-	Scored    int64 // in game_points and in a session
-	Excluded  int64 // in game_points, left out of the analysis (D28)
-	Duplicate int64 // arrived again; changed nothing
-	Late      int64 // started before a game already scored; changed nothing
-	Unpaired  int64 // first rows given up on, because the second did not come in time
-	Rejected  int64 // messages in stream_rejects
+	Scored    int64 `json:"scored"`    // in game_points and in a session
+	Excluded  int64 `json:"excluded"`  // in game_points, left out of the analysis (D28)
+	Duplicate int64 `json:"duplicate"` // arrived again; changed nothing
+	Late      int64 `json:"late"`      // started before a game already scored; changed nothing
+	Unpaired  int64 `json:"unpaired"`  // first rows given up on, because the second did not come in time
+	Rejected  int64 `json:"rejected"`  // messages in stream_rejects
 }
 
 func (c *Counts) add(d Counts) {

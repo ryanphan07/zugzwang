@@ -52,6 +52,15 @@ bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess 
 ```
 `ZZ_KAFKA_BROKERS` (default `127.0.0.1:5441`) names the brokers. A batch's points, player states and next Kafka offset commit in one Postgres transaction, so a tracker killed at any point resumes with no game lost or scored twice; a test kills it with SIGKILL and compares every row with an uninterrupted run.
 
+### Load the game stream
+`zugzwang loadgen` writes synthetic players' games as Parquet (no real games, players or names), and `zugzwang replay` sends them through Kafka into a tracker it starts, at a chosen rate.
+```
+make load-smoke    # 30 seconds, only to show that the tool works
+bin/zugzwang loadgen -out data/load/games -players 1000 -games 40000 -seed 1
+bin/zugzwang replay -in data/load/games -rate 0 -duration 30s -out data/load/run    # -rate is events/s; 0 is as fast as possible
+```
+An event is one message, a player's or the opponent's row of a game. The report (`report.json` and a short table) has the events per second the tracker handled, the lag from produced to committed in Postgres (p50, p95, p99, maximum) and the consumer group's lag each second. `-metrics-port` serves the same numbers in Prometheus's format, and Go's pprof, on 127.0.0.1 only. A replay removes the users of its database (`ZZ_DATABASE_URL`, with the salt and brokers from the same settings as the tracker's) and refuses one where anyone has signed in; `make load-smoke` makes its own. Lag is measured with the machine's monotonic clock, so the replayer and the tracker run on one machine.
+
 ## Infrastructure
 AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, and an ECS cluster for the month parse) that CI plans on every pull request. Nothing is applied until Ryan runs the bootstrap and approves the `aws-apply` environment; priced resources are listed in [docs/budget.md](docs/budget.md).
 

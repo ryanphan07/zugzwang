@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -55,14 +57,16 @@ func playerKeys(cfg config.Config) func(userID, site string) (string, bool) {
 
 // runTracker scores games until it is told to stop. SIGTERM ends it cleanly:
 // the batch in progress commits and the group hears that it left. It prints
-// counts only.
+// counts only. With -report or -metrics-port it also measures lag and throughput.
 func runTracker(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("tracker", flag.ContinueOnError)
 	group := fs.String("group", "zz-tracker", "Kafka consumer group; trackers in one group share the partitions")
 	topic := fs.String("topic", stream.Topic, "topic to read")
 	batch := fs.Int("batch", 0, "most messages per transaction; 0 means the default")
 	sessionTimeout := fs.Duration("session-timeout", 0, "how long the group waits for a tracker that died; 0 means the default")
-	if err := fs.Parse(args); err != nil || *group == "" || *topic == "" || *batch < 0 || *sessionTimeout < 0 || fs.NArg() > 0 {
+	port := fs.Int("metrics-port", 0, "serve /metrics and /debug/pprof on 127.0.0.1 at this port; 0 means off")
+	report := fs.String("report", "", "write what was measured to this JSON file when told to stop")
+	if err := fs.Parse(args); err != nil || *group == "" || *topic == "" || *batch < 0 || *sessionTimeout < 0 || !validPort(*port) || fs.NArg() > 0 {
 		return errUsage
 	}
 	cfg, db, err := openStream(ctx)
@@ -71,17 +75,54 @@ func runTracker(ctx context.Context, args []string) error {
 	}
 	defer db.Close()
 	start := time.Now()
+	brokers := strings.Split(cfg.KafkaBrokers, ",")
+	var metrics *stream.Metrics
+	if *port != 0 || *report != "" {
+		metrics = stream.NewMetrics()
+	}
 	t := stream.NewTracker(stream.Options{
-		Brokers: strings.Split(cfg.KafkaBrokers, ","), Topic: *topic, Group: *group, Store: db,
-		PlayerKey: playerKeys(cfg), Batch: *batch, SessionTimeout: *sessionTimeout,
+		Brokers: brokers, Topic: *topic, Group: *group, Store: db,
+		PlayerKey: playerKeys(cfg), Batch: *batch, SessionTimeout: *sessionTimeout, Metrics: metrics,
 	})
+	if *port != 0 {
+		_, stop, err := metricsServer(*port, metrics, t.Counts)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
+	sampled := make(chan struct{})
+	sampleCtx, stopSampling := context.WithCancel(ctx)
+	defer stopSampling()
+	go func() {
+		defer close(sampled)
+		if metrics != nil {
+			metrics.SampleBacklog(sampleCtx, brokers, *topic, db, time.Second)
+		}
+	}()
 	slog.Info("tracker started", "topic", *topic, "group", *group)
 	err = t.Run(ctx)
+	stopSampling()
+	<-sampled
 	n := t.Counts()
 	fmt.Printf("scored=%d\nexcluded=%d\nduplicate=%d\nlate=%d\nunpaired=%d\nrejected=%d\nwall_time=%s\n",
 		n.Scored, n.Excluded, n.Duplicate, n.Late, n.Unpaired, n.Rejected, time.Since(start).Round(time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("tracker: %w", err)
+	}
+	if *report != "" {
+		return writeReport(*report, metrics.Report(n))
+	}
+	return nil
+}
+
+func writeReport(path string, r stream.Report) error {
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return fmt.Errorf("tracker report: %w", err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+		return fmt.Errorf("tracker report: %w", err)
 	}
 	return nil
 }
