@@ -33,7 +33,7 @@ func TestLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{ContactEmail: "dev@zugzwang.test", DataDir: "./data", PlayerSalt: "from-file", StockfishPath: "/usr/local/bin/stockfish",
-		DatabaseURL: localDatabaseURL, BaseURL: "http://localhost:8080", Listen: ":8080"}
+		DatabaseURL: localDatabaseURL, BaseURL: "http://localhost:8080", Listen: ":8080", KafkaBrokers: localKafkaBroker}
 	if c != want {
 		t.Errorf("Load() = %+v, want %+v", c, want)
 	}

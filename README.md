@@ -14,7 +14,7 @@ Zugzwang is not affiliated with Chess.com or Lichess.
 ## Develop
 Requires Go 1.24 and Docker (the Spark checks run in a container). On WSL Ubuntu, first run `sudo apt install -y build-essential`: `go test -race` needs cgo and a C compiler.
 ```
-make check         # gofmt, go vet, go test -race, then ruff and pytest for spark/ in Docker
+make check         # gofmt, go vet, go test -race (starts Postgres and Kafka in Docker), then ruff and pytest for spark/ in Docker
 make build         # bin/zugzwang
 make spark-local IN=<parquet dir> OUT=<dir>   # the PySpark sessions job on parser output
 ```
@@ -43,6 +43,14 @@ docker compose down        # stops Postgres; add -v to delete its data
 | `ZZ_LISTEN` | `:8080` | the address the server binds |
 
 Only you can see your profile, and "Sign out and delete my data" removes every row and revokes the token. The profile of the account in `ZZ_LICHESS_USER` also shows the Chess.com account in `ZZ_CHESSCOM_USER`; no other profile shows Chess.com games. The session rules are the research job's, ported to Go and checked against it game by game ([D78-D80](docs/decisions.md)).
+
+### Run the game stream
+Finished games go through a local Kafka topic, `game-results`, to a tracker that scores each one with the same session rules and writes `game_points` in Postgres. It is local only and nothing feeds it live games yet.
+```
+make tracker       # starts Kafka (127.0.0.1:5441) and Postgres, then the tracker; Ctrl-C finishes the batch and stops
+bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess ID>   # after signing in once; safe to repeat
+```
+`ZZ_KAFKA_BROKERS` (default `127.0.0.1:5441`) names the brokers. A batch's points, player states and next Kafka offset commit in one Postgres transaction, so a tracker killed at any point resumes with no game lost or scored twice; a test kills it with SIGKILL and compares every row with an uninterrupted run.
 
 ## Infrastructure
 AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, and an ECS cluster for the month parse) that CI plans on every pull request. Nothing is applied until Ryan runs the bootstrap and approves the `aws-apply` environment; priced resources are listed in [docs/budget.md](docs/budget.md).
