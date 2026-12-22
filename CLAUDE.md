@@ -1,14 +1,15 @@
 # Zugzwang
 
-Chess tilt research and a live nudge service: Spark over Lichess's open game database measures whether players score below their rating-expected result after losses, which kinds of losses do it (blunders, time trouble, cheeky openings and traps, "humiliation"), and when to stop. Players who sign in with Lichess get a personal tilt profile and a nudge between games. Go services, Kafka, PostgreSQL, S3 + Parquet, PySpark on AWS Glue, Stockfish on AWS Lambda, all on AWS through Terraform. Resume project for Ryan Phan (new-grad SWE / data eng). Planning happens in a separate claude.ai project; this file is what you need to work in the repo. The plan of record is `docs/plan.md`.
+Chess tilt research and a live nudge service: Spark over Lichess's open game database measures whether players score below their rating-expected result after losses, which kinds of losses do it (blunders, time trouble, cheeky openings and traps, "humiliation"), and when to stop. Players who sign in with Lichess get a personal tilt profile and a nudge between games. Go services, Kafka, PostgreSQL, S3 + Parquet, PySpark on AWS Glue, Stockfish on AWS Lambda, all on AWS through Terraform. Resume project for Ryan Phan (new-grad SWE / data eng). Planning runs in Gemini (docs/planner.md) and another model reviews each PR (docs/reviewer.md, D81); this file is what a build session needs to work in the repo. The plan of record is `docs/plan.md`.
 
 ## Every session
 Context is cleared after every session. Anything not written into the repo is lost, so write it down.
-1. Read `docs/STATUS.md` (where things stand) and skim `docs/decisions.md` (why things are the way they are).
-2. Ryan pastes a session brief. Do that task only.
+1. Read `docs/STATUS.md` (where things stand). Then list the decision titles with `grep '^## D' docs/decisions.md` and read only the entries the brief names or whose title covers what you are changing, for example `sed -n '/^## D60 /,/^## D61 /p' docs/decisions.md`. Never read the whole file (D81).
+2. The brief is a file under `.briefs/` or pasted by Ryan. Do that task only.
 
 ## Git and CI
 - Claude Code never merges PRs, never pushes to main and never force-pushes; Ryan merges after review. If a check fails for an infrastructure reason, re-run it or push an empty commit.
+- Every PR also runs pr-guard (`.github/pr-guard.json`): append-only files stay append-only, deny rules stay, and the number of tests never falls. `wf merge` is Ryan's; never run it.
 - main is protected: all changes go through a PR. Branch names: `z<phase>-s<NN>-<slug>` (for example `z1-s01-scaffold`) or `qt-<slug>` for a quick task.
 
 ## Current phase
@@ -106,7 +107,8 @@ When compacting, keep the brief's goal, branch and acceptance criteria; the file
 ## Session rules
 
 ### Briefs and deviations
-- Session briefs are written in a planning chat that cannot see this repo. File names, paths, and helper names in a brief may be wrong.
+- Session briefs are written by a planner that reads a snapshot of main, not your branch or Ryan's machine. File names, paths, and helper names in a brief may still be wrong.
+- `.github/pr-guard.json` lists protected files. A hook blocks editing them unless the brief's `Protected files allowed:` line names them. If the task needs one the brief does not allow, leave it, record it under Deviations from brief and do the rest. Never edit a protected file through Bash.
 - For factual mismatches, adapt minimally and record each one under "Deviations from brief" in docs/STATUS.md.
 - Stop and ask (end the session without opening a PR and state the question) only if:
   1. the brief doesn't answer a design question;
@@ -132,7 +134,8 @@ When compacting, keep the brief's goal, branch and acceptance criteria; the file
 Run the end-of-session git and gh steps as separate commands (git switch -c, git add, git commit, git push, gh pr create), never chained with && or ;. If a command is denied, stop and report it; do not retry it another way.
    Write the PR body to a file under /tmp with the Write tool and run `gh pr create --title "..." --body-file <that file>`; never build a command with command substitution or a heredoc.
 5. After gh pr create, run `gh pr checks <PR number> --watch --interval 30 > /tmp/zz-checks.txt 2>&1`, then read the result with `tail -n 15 /tmp/zz-checks.txt` (watching in the foreground floods the context with repeated status frames). If any job fails, read its log with `gh run view <run id> --log-failed`, fix the root cause, commit, and push to the same branch, then watch again. Stop after 2 fix attempts and report what is still failing under Open issues in docs/STATUS.md. Never remove, skip or weaken a CI step or assertion to make CI pass.
-6. When the session has a step for Ryan (an approval, a sign-in, a game to play, a command to run), the PR body includes the "Run in your terminal" or "Your steps" block verbatim (the same block that ends your reply).
+6. End the PR body with the `Built by:` line from the launch prompt, if there is one.
+7. When the session has a step for Ryan (an approval, a sign-in, a game to play, a command to run), the PR body includes the "Run in your terminal" or "Your steps" block verbatim (the same block that ends your reply).
 
 ### docs/STATUS.md format (overwrite every session, max 40 lines)
 Sections, in this order:

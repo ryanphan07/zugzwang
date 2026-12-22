@@ -1,0 +1,34 @@
+{
+  "append_only": [
+    "METRICS.md",
+    "docs/decisions.md",
+    "docs/resume_log.md"
+  ],
+  "needs_decision": {
+    "files": [
+      "docs/analysis-plan.md"
+    ],
+    "decisions": "docs/decisions.md",
+    "header": "^## D\\d+ "
+  },
+  "settings": ".claude/settings.json",
+  "tests": {
+    "*_test.go": "^func Test",
+    "*.py": "^[[:space:]]*(async )?def test_"
+  },
+  "protected": [
+    ".claude/settings.json",
+    ".github/pr-guard.json",
+    ".github/scripts/pr_guard.py",
+    ".github/scripts/test_pr_guard.py",
+    ".github/workflows/pr-guard.yml",
+    "docs/analysis-plan.md"
+  ],
+  "risky": [
+    ".github/scripts/*.sh",
+    ".github/workflows/**",
+    "docs/budget.md",
+    "infra/**",
+    "internal/auth/**"
+  ]
+}
