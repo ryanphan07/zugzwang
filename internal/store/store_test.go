@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"sort"
@@ -181,14 +182,24 @@ func TestDeleteUserRemovesEveryRow(t *testing.T) {
 		if err := s.SaveProfile(ctx, user, "lichess", []tilt.Cell{{SpeedClass: "blitz", Dimension: "gap", Band: "new_session"}}); err != nil {
 			t.Fatal(err)
 		}
+		player := store.PlayerSite{UserID: user, Site: "lichess"}
+		if err := s.ApplyStream(ctx, "t", 0, func(_ store.StreamTx, next int64) (*store.StreamBatch, error) {
+			return &store.StreamBatch{
+				Next:   next + 1,
+				Points: []store.GamePoint{{GameKey: store.GameKey{PlayerSite: player, GameID: "g1"}, Color: "white", Start: time.Now(), SpeedClass: "blitz"}},
+				States: map[store.PlayerSite]json.RawMessage{player: json.RawMessage(`{}`)},
+			}, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	rows, err := db.Query(ctx, `SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'user_id'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(tables) != 4 {
-		t.Fatalf("tables with user rows = %v, %v; want sessions, tokens, games, profiles", tables, err)
+	if err != nil || len(tables) != 6 {
+		t.Fatalf("tables with user rows = %v, %v; want sessions, tokens, games, profiles, player_state, game_points", tables, err)
 	}
 	if err := s.DeleteUser(ctx, "ann"); err != nil {
 		t.Fatal(err)
@@ -208,5 +219,42 @@ func TestDeleteUserRemovesEveryRow(t *testing.T) {
 	// An import still running when the user leaves cannot bring rows back.
 	if _, err := s.AddGames(ctx, "ann", "lichess", once(rowsOf("g9"))); err == nil {
 		t.Error("AddGames stored rows for a deleted user")
+	}
+}
+
+// A batch that fails leaves nothing behind, its offset included.
+func TestApplyStreamIsAllOrNothing(t *testing.T) {
+	s, db := storetest.New(t)
+	signIn(t, s, "ann", "t", "s", time.Now().Add(time.Hour))
+	ann := store.PlayerSite{UserID: "ann", Site: "lichess"}
+	apply := func(user string, next int64, fail error) error {
+		return s.ApplyStream(ctx, "t", 3, func(store.StreamTx, int64) (*store.StreamBatch, error) {
+			point := store.GamePoint{GameKey: store.GameKey{PlayerSite: ann, GameID: "g"}, Color: "white", Start: time.Now(), SpeedClass: "blitz"}
+			point.UserID = user
+			return &store.StreamBatch{
+				Next: next, Points: []store.GamePoint{point}, Rejects: []store.Reject{{Offset: 1, Reason: "r"}},
+				States: map[store.PlayerSite]json.RawMessage{ann: json.RawMessage(`{"n": 1}`)},
+			}, fail
+		})
+	}
+	boom := errors.New("boom")
+	if err := apply("ann", 5, boom); !errors.Is(err, boom) {
+		t.Errorf("a failing batch gave %v", err)
+	}
+	if err := apply("nobody", 5, nil); err == nil {
+		t.Error("a point was stored for a user who does not exist")
+	}
+	if err := apply("ann", 0, nil); err == nil {
+		t.Error("a batch that does not move the offset was accepted")
+	}
+	const all = `SELECT (SELECT count(*) FROM game_points) + (SELECT count(*) FROM player_state) + (SELECT count(*) FROM stream_rejects) + (SELECT count(*) FROM stream_offsets)`
+	if n := count(t, db, all); n != 0 {
+		t.Errorf("%d rows are left of three failed batches", n)
+	}
+	if err := apply("ann", 5, nil); err != nil {
+		t.Fatal(err)
+	}
+	if offsets, err := s.StreamOffsets(ctx, "t"); err != nil || len(offsets) != 1 || offsets[3] != 5 || count(t, db, all) != 4 {
+		t.Errorf("offsets %v, %v and %d rows; want 5 on partition 3 and 4 rows", offsets, err, count(t, db, all))
 	}
 }
