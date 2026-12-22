@@ -42,6 +42,7 @@ const usage = `usage:
   zugzwang serve     (the site; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
   zugzwang tracker [-group name] [-topic name] [-batch n] [-session-timeout d]     (scores games from Kafka into Postgres)
   zugzwang replay-games -in DIR -user LICHESS_ID [-site lichess|chesscom] [-topic name]     (a signed-in player's games into Kafka)
+  zugzwang follow [-topic name]     (finished games of players with following on, from Lichess into Kafka; needs what serve needs)
   zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
 
 var errUsage = errors.New(usage)
@@ -88,6 +89,8 @@ func run(ctx context.Context, args []string) error {
 		return runTracker(ctx, args[1:])
 	case "replay-games":
 		return runReplayGames(ctx, args[1:])
+	case "follow":
+		return runFollow(ctx, args[1:])
 	case "lambda":
 		return runLambda(ctx)
 	}

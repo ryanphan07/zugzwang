@@ -192,14 +192,17 @@ func TestDeleteUserRemovesEveryRow(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.FollowMark(ctx, user, "lichess", time.Now()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	rows, err := db.Query(ctx, `SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'user_id'`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(tables) != 6 {
-		t.Fatalf("tables with user rows = %v, %v; want sessions, tokens, games, profiles, player_state, game_points", tables, err)
+	if err != nil || len(tables) != 7 {
+		t.Fatalf("tables with user rows = %v, %v; want sessions, tokens, games, profiles, player_state, game_points, follow_marks", tables, err)
 	}
 	if err := s.DeleteUser(ctx, "ann"); err != nil {
 		t.Fatal(err)

@@ -142,6 +142,19 @@ func (c *Client) RoundTrip(req *http.Request) (*http.Response, error) {
 	return c.hold(resp, err)
 }
 
+// Stream is RoundTrip for a response that stays open for hours, such as
+// Lichess's event stream. The request is sent in the one slot, after any 429
+// pause, and the slot is freed as soon as the headers are in, so reading the
+// stream holds up no other request. The caller must close the body.
+func (c *Client) Stream(req *http.Request) (*http.Response, error) {
+	resp, err := c.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body.(*releasingBody).free() // hold, above, always returns this type
+	return resp, nil
+}
+
 // closeBody honours the RoundTripper contract: the body is closed even on errors.
 func closeBody(req *http.Request) {
 	if req.Body != nil {
@@ -194,9 +207,12 @@ type releasingBody struct {
 
 func (b *releasingBody) Close() error {
 	err := b.ReadCloser.Close()
-	b.once.Do(b.release)
+	b.free()
 	return err
 }
+
+// free releases the slot, once.
+func (b *releasingBody) free() { b.once.Do(b.release) }
 
 func sleep(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)

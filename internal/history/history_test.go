@@ -476,3 +476,25 @@ func TestLichessNeverRetriesRateLimit(t *testing.T) {
 	}
 	_ = paths
 }
+
+// The follower's reader gives the same rows as an import, without a file.
+func TestLichessRows(t *testing.T) {
+	f, err := os.Open("../../testdata/history/lichess/export.pgn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rows, st, err := LichessRows(context.Background(), f, "salt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.GamesRead == 0 || len(rows) != st.RowsWritten || len(rows)%2 != 0 || len(rows) == 0 {
+		t.Errorf("%d rows of %d games read", len(rows), st.GamesRead)
+	}
+	since := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
+	got := LichessSinceURL("https://lichess.test", "someone", since)
+	want := "https://lichess.test/api/games/user/someone?clocks=true&opening=true&rated=true&ongoing=false&since=1790942400000"
+	if got != want {
+		t.Errorf("LichessSinceURL = %s", got)
+	}
+}
