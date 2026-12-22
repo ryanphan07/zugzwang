@@ -77,6 +77,22 @@ We do not know how strong each one is in the real data, so we have not corrected
 
 The code is `spark/tests/no_tilt_sim.py`, and the first lines of `spark/tests/test_no_tilt_bias.py` say how to rerun it. The synthetic players all play one speed, never draw, and stop playing at random.
 
+## Exploratory, never confirmed
+The plan listed these as extra looks at the same games. They were not corrected for the number of looks, carry no verdict, and cannot be confirmed whatever they show.
+
+| difference in score per game | 2026-10 | 2026-11 |
+| --- | --- | --- |
+| after a losing run (H1), bullet only | 0.0013213198856406483 [0.0009018666034132172, 0.0017112741211735782] | 0.0007910726055918019 [0.00036576227440760715, 0.00119509247817722] |
+| after a losing run (H1), blitz only | -0.0032154073343592933 [-0.0035608506718531408, -0.0028463758791509564] | -0.003311293836089883 [-0.0037118069642158, -0.0029413214519132098] |
+| after a fast requeue (H2), bullet only | 0.0031321064682814943 [0.001830523002667096, 0.004423375748185014] | 0.00260750953092986 [0.0012263583986491964, 0.00408984990703908] |
+| after a fast requeue (H2), blitz only | -0.008879397060827559 [-0.010303122125531033, -0.0074419735203190935] | -0.008938299131210713 [-0.010339533715577555, -0.007452890114678947] |
+| after a losing run (H1), every player counted once | 0.018053249859839447 [0.01746895530001792, 0.018653101028397626] | 0.018459010584422824 [0.017883288305163413, 0.01902359530932572] |
+| after a fast requeue (H2), every player counted once | 0.001021497451408355 [-0.0004207071305423012, 0.002367234259874027] | 0.00026456083868306186 [-0.001125026998774278, 0.0017191727462073309] |
+
+Rows: `Exploratory, never confirmed: Holdout 2026-11: confirmation, secondary`, `h1 speed=`, `h2 speed=`, `pp:h1` and `pp:h2`. The rating groups were computed too and are in the same rows of [METRICS.md](../METRICS.md).
+
+Bullet and blitz point in opposite directions in both months: blitz players scored below their baseline, bullet players slightly above it. The combined results above average the two, so they describe neither speed well. We do not know why they differ, and the method's bias may not be the same at both speeds. Counted once each, players scored above their baseline after a losing run. That is not evidence that losing helps: this number leans most on players with few games, where the bias is largest, and our synthetic players without tilt show an even larger one, +0.0427 (standard error 0.0014, an assumption at work and not a measurement).
+
 ## Other limits
 - It covers one site, Lichess. It says nothing about Chess.com or over-the-board play.
 - It is observational. Players who keep playing after a loss are not a random set, so none of this shows cause.
