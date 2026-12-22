@@ -1,4 +1,4 @@
-.PHONY: lint test check postgres serve tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check
+.PHONY: lint test check postgres stream-up serve tracker tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check
 
 DAYS ?= 3
 
@@ -11,14 +11,26 @@ test:
 	go test -race ./...
 
 # The commit gate covers Go and Python (D31). The store, importer and web tests
-# need a real Postgres: check starts the compose one, and each test makes and
-# drops its own database there. Plain `make test` skips them without the URL.
+# need a real Postgres and the stream tests a real Kafka too: check starts the
+# compose ones, and each test makes and drops its own database and topic there.
+# Plain `make test` skips them without the two variables.
 check: export ZZ_TEST_DATABASE_URL ?= postgres://zugzwang:zugzwang@127.0.0.1:5440/zugzwang?sslmode=disable
-check: lint postgres test spark-check
+check: export ZZ_TEST_KAFKA_BROKERS ?= 127.0.0.1:5441
+check: lint stream-up test spark-check
 
 # Local Postgres (compose.yaml), listening on 127.0.0.1:5440 only.
 postgres:
 	docker compose up -d --wait postgres
+
+# Local Kafka on 127.0.0.1:5441, with the Postgres the tracker writes to.
+stream-up:
+	docker compose up -d --wait postgres kafka
+
+# The session tracker: scores games from Kafka into Postgres until Ctrl-C.
+# Reads .env; needs ZZ_PLAYER_SALT. Fill the topic with zugzwang replay-games.
+# It runs a built binary, because go run ends with an error after Ctrl-C.
+tracker: stream-up build
+	./bin/zugzwang tracker
 
 # The site on ZZ_LISTEN (D78-D80). Reads .env; needs ZZ_TOKEN_KEY.
 serve: postgres
