@@ -2,7 +2,7 @@
 
 When should you stop playing chess for the night? Zugzwang measures whether tilt is real across Lichess's open game database, finds which kinds of losses tilt players (blunders, time trouble, cheeky openings and traps, opponents who drag out a won game), and gives players who sign in with Lichess a personal tilt profile and a nudge between games.
 
-**Status:** phase Z2 (AWS). Z1 is done (parser, analysis plan, local PySpark, history readers). Z2 S1-S4b are done (Terraform foundation, month parse on ECS Fargate, Spark month job on Fargate, engine labels on Lambda); S4c, joining engine labels to the month analysis, is next. Z3 has started: Lichess sign-in and personal profiles run locally; Kafka and nudges are not built. See [docs/plan.md](docs/plan.md) for the plan and [docs/STATUS.md](docs/STATUS.md) for where things stand. Results will appear in [METRICS.md](METRICS.md).
+**Status:** phase Z2 (AWS) is done. Z1 is done (parser, analysis plan, local PySpark, history readers). Z2 covered the Terraform foundation, the month parse on ECS Fargate, the Spark month job on Fargate, engine labels on Lambda and the holdout month. Z3 has started: Lichess sign-in and personal profiles run locally; Kafka and nudges are not built. See [docs/plan.md](docs/plan.md) for the plan and [docs/STATUS.md](docs/STATUS.md) for where things stand. The results are drafted in [docs/findings.md](docs/findings.md); every measurement is in [METRICS.md](METRICS.md).
 
 Zugzwang is not affiliated with Chess.com or Lichess.
 

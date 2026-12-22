@@ -13,8 +13,8 @@ Context is cleared after every session. Anything not written into the repo is lo
 - main is protected: all changes go through a PR. Branch names: `z<phase>-s<NN>-<slug>` (for example `z1-s01-scaffold`) or `qt-<slug>` for a quick task.
 
 ## Current phase
-Z2 (AWS, the full-month finding and engine checks): in progress (docs/STATUS.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
-Z3 has started while Z2's last runs finish: sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), local only.
+Z2 (AWS, the full-month finding and engine checks) is done (docs/findings.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
+Z3 has started: sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), local only.
 Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, nudges); Z4 load tests, launch and write-up.
 Not yet in scope: Kafka, nudges, any frontend beyond Go templates (D12). Stockfish is in scope from Z2-S4a (D58).
 
@@ -150,7 +150,7 @@ Sections, in this order:
 Done and Deviations cover this session only. Open issues and questions carry forward until resolved; when one is resolved, say so once under Done, then drop it.
 
 ### Numbers and decisions
-- Measured numbers (test counts, game and row counts, runtimes, throughput, latency, cost, eval and research results) appear only in METRICS.md and the current docs/STATUS.md. Other docs, including this file, link to METRICS.md instead of stating numbers.
+- Measured numbers (test counts, game and row counts, runtimes, throughput, latency, cost, eval and research results) appear only in METRICS.md and the current docs/STATUS.md. Other docs, including this file, link to METRICS.md instead of stating numbers. The one exception is docs/findings.md, which may copy values from existing METRICS.md rows, each table naming its row (D82).
 - Cite a PR-branch commit as <sha> (PR #n).
 - Every METRICS.md row has a date and commit SHA, plus the dataset month and engine version for research results. Add new rows; never edit or delete an existing row. Never round up or estimate.
 - docs/decisions.md is append-only. Each entry has an ID and date in its header ("## D<n> — <YYYY-MM-DD> — <title>") and Decision / Alternative / Why / Tradeoff lines. To revise a decision, add a new entry that says "Supersedes D<n>"; never edit an old entry.

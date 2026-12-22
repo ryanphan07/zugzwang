@@ -504,3 +504,9 @@ Decision:
 Alternative: keep planning and review in claude.ai; label-gated merges in CI; a second, hand-kept file of active decisions.
 Why: planning, reviewing and building on one Claude plan ran into its weekly limit. A different model has different blind spots than the one that wrote the code. Labels would add clicks to every merge, and a second decisions file would drift from this one.
 Tradeoff: the planner sees a snapshot, so each brief needs a fresh import. The hook covers the edit tools only, so a shell edit is caught later, by pr-guard and at the merge. A session that misjudges a title can miss a decision; the brief names the ones that matter. Supersedes the part of D22 about the planning project naming the launch model.
+
+## D82 — 2026-12-22 — The findings draft may copy numbers from METRICS.md
+Decision: docs/findings.md may state results, but only values copied from existing METRICS.md rows, each table naming the row it comes from. The rule that numbers live only in METRICS.md and STATUS.md stays for every other document.
+Alternative: a findings page with links and no numbers; generating the page from confirmation.json.
+Why: a findings page without numbers says nothing, and a copied value with its row named can be checked in one search.
+Tradeoff: a value lives in two places, so a corrected METRICS.md row means editing the page too.
