@@ -494,3 +494,13 @@ Decision:
 Alternative: call the Spark job for profiles; write the rules again in the tracker; cross streak with gap; s^2 per cell.
 Why: two definitions would drift, and the nudge rule compares a player with a curve made by the other one. Crossing the cuts leaves most cells nearly empty. A cell with two alike results has a tiny variance of its own and would look certain.
 Tradeoff: the interval treats a player's games as independent, unlike the research's player bootstrap, so it is a guide. The parity golden must be regenerated with Spark when the rules change. The analysis plan's curves are also split by rating band; cohort_curves is not, so Z3-S3 decides whether to add that column.
+
+## D81 — 2026-12-21 — Planning moves to Gemini, and another model reviews each PR
+Decision:
+- Planning runs in a Gemini chat with this repo imported (`docs/planner.md`). Each PR is reviewed by Gemini through `agy` (`docs/reviewer.md`). Build sessions stay in Claude Code and follow CLAUDE.md. AGENTS.md points each role to its file.
+- Briefs carry `Model:`, `Effort:` and `Protected files allowed:` lines that the `wf` script on Ryan's laptop reads when it starts a session. `wf merge` lists protected files, red checks and rule violations and makes Ryan type "yes".
+- `.github/pr-guard.json` lists protected, risky and append-only files. A Claude Code hook blocks edits to protected files the brief did not allow, and the pr-guard workflow checks every PR with the script and rules from main.
+- A build session lists decision titles and reads only the entries it needs, instead of skimming this file.
+Alternative: keep planning and review in claude.ai; label-gated merges in CI; a second, hand-kept file of active decisions.
+Why: planning, reviewing and building on one Claude plan ran into its weekly limit. A different model has different blind spots than the one that wrote the code. Labels would add clicks to every merge, and a second decisions file would drift from this one.
+Tradeoff: the planner sees a snapshot, so each brief needs a fresh import. The hook covers the edit tools only, so a shell edit is caught later, by pr-guard and at the merge. A session that misjudges a title can miss a decision; the brief names the ones that matter. Supersedes the part of D22 about the planning project naming the launch model.
