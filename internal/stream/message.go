@@ -53,17 +53,20 @@ const (
 
 // decode returns the message, or the reason it is rejected.
 func decode(r *kgo.Record) (m message, reason string) {
-	var head struct {
-		V int `json:"v"`
-	}
-	if json.Unmarshal(r.Value, &head) != nil {
-		return m, rejectUndecodable
-	}
-	if head.V != version {
+	// Once for a good message: decoding is most of the tracker's CPU time.
+	if json.Unmarshal(r.Value, &m) != nil {
+		// Not this shape. A later version may have changed it, so the version
+		// alone decides which reason this is.
+		var head struct {
+			V int `json:"v"`
+		}
+		if json.Unmarshal(r.Value, &head) != nil || head.V == version {
+			return m, rejectUndecodable
+		}
 		return m, rejectVersion
 	}
-	if json.Unmarshal(r.Value, &m) != nil {
-		return m, rejectUndecodable
+	if m.V != version {
+		return m, rejectVersion
 	}
 	row := m.Row
 	switch {
