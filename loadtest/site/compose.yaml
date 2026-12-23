@@ -1,0 +1,54 @@
+# The site's load test. Use run.sh, which sets the variables below, names the
+# project and removes it afterwards. No host ports and no named volume.
+services:
+  postgres:
+    image: postgres:17
+    cpus: 1
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: zugzwang
+      POSTGRES_PASSWORD: zugzwang
+      POSTGRES_DB: zz_siteload
+    healthcheck:
+      # -h: the image's init phase answers on the socket before the real server is up.
+      test: ["CMD", "pg_isready", "-U", "zugzwang", "-d", "zz_siteload", "-h", "127.0.0.1"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  seed:
+    build: &build
+      context: ../..
+      dockerfile: loadtest/site/Dockerfile
+    entrypoint: ["/siteseed"]
+    environment:
+      ZZ_DATABASE_URL: postgres://zugzwang:zugzwang@postgres:5432/zz_siteload?sslmode=disable
+
+  site:
+    build: *build
+    command: ["serve"]
+    cpus: 1
+    mem_limit: 256m
+    environment:
+      # One CPU: Go 1.24 and pgxpool would otherwise size themselves from the host's cores.
+      GOMAXPROCS: "1"
+      ZZ_DATABASE_URL: postgres://zugzwang:zugzwang@postgres:5432/zz_siteload?sslmode=disable&pool_max_conns=4
+      # Throwaway values run.sh makes for each run.
+      ZZ_TOKEN_KEY: ${SITELOAD_TOKEN_KEY:?run run.sh}
+      ZZ_PLAYER_SALT: ${SITELOAD_SALT:?run run.sh}
+      ZZ_CONTACT_EMAIL: ${SITELOAD_EMAIL:?run run.sh}
+
+  k6:
+    image: grafana/k6:1.4.2
+    # The host user, so k6 can read the cookie file in run.sh's private directory.
+    user: ${SITELOAD_USER:?run run.sh}
+    environment:
+      RATES: ${RATES:?run run.sh}
+      STAGE_SECONDS: ${STAGE_SECONDS:?run run.sh}
+    volumes:
+      - ./site.js:/scripts/site.js:ro
+      - ${SITELOAD_WORK:?run run.sh}:/work
+
+networks:
+  default:
+    internal: true # nothing in the test can reach the internet
