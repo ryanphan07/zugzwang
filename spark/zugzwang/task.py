@@ -1,10 +1,10 @@
-"""The month, family or confirm job in Spark local mode on one ECS Fargate task (D68-D70, D73, D76).
+"""The month, family, spread or confirm job in Spark local mode on one ECS Fargate task (D68-D70, D73, D76).
 
-    python -m zugzwang.task [--job month|family] --month YYYY-MM --data s3a://<zz-data-* bucket> [...]
+    python -m zugzwang.task [--job month|family|spread] --month YYYY-MM --data s3a://<zz-data-* bucket> [...]
     python -m zugzwang.task --job confirm --data s3a://<zz-data-* bucket>
 
 Every other argument and everything the job computes are month.py's (D53),
-family.py's (D73) or confirm.py's (D76); this module only fixes where Spark runs:
+family.py's (D73), spread.py's or confirm.py's (D76); this module only fixes where Spark runs:
 local mode on the task's 4 vCPUs, a 24 GB driver heap inside the 30 GB task,
 spill on the task's ephemeral storage, and S3A on the task role's credentials.
 The settings are constants, not inputs: the discovery and holdout months, and
@@ -15,9 +15,9 @@ import argparse
 import os
 import sys
 
-from zugzwang import confirm, family, month, sessions
+from zugzwang import confirm, family, month, sessions, spread
 
-JOBS = {"month": month, "family": family, "confirm": confirm}
+JOBS = {"month": month, "family": family, "spread": spread, "confirm": confirm}
 
 CORES = 4  # the zz-spark task's vCPUs (infra/main/ecs.tf)
 MASTER = f"local[{CORES}]"
