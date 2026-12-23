@@ -68,6 +68,8 @@ We ran synthetic players, whose true strength we know, through the same session 
 | no tilt, small day-to-day swings in form (25 rating points) | +0.0068 (0.0012) | +0.0066 (0.0013) |
 | no tilt, larger day-to-day swings in form (50 rating points) | -0.0099 (0.0012) | -0.0036 (0.0013) |
 
+Rows: `Simulation, not data:`, one per case and test in [METRICS.md](../METRICS.md). The numbers in the text below are from the same rows, including `ratings never move`, `long season` and `pp:h1`.
+
 A method without bias would report zero for every row but the second, and -0.01 there. Three things push it off:
 - **Rating lag hides tilt.** A rating falls during a losing run. A player of unchanged strength then looks better than expected.
 - **Short histories hide tilt.** The baseline comes from the same limited set of games as the losing runs, which pushes the comparison upwards. With ratings that never move, H1 still reports +0.0066 (0.0012). With ten times as many games per player, that falls to +0.0002 (0.0011).
