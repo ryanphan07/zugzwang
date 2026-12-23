@@ -13,8 +13,8 @@ Context is cleared after every session. Anything not written into the repo is lo
 - main is protected: all changes go through a PR. Branch names: `z<phase>-s<NN>-<slug>` (for example `z1-s01-scaffold`) or `qt-<slug>` for a quick task.
 
 ## Current phase
-Z2 (AWS, the full-month finding and engine checks): in progress (docs/STATUS.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
-Z3 has started while Z2's last runs finish: sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), local only.
+Z2 (AWS, the full-month finding and engine checks) is done (docs/findings.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
+Z3 has started: sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), local only.
 Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, nudges); Z4 load tests, launch and write-up.
 Not yet in scope: Kafka, nudges, any frontend beyond Go templates (D12). Stockfish is in scope from Z2-S4a (D58).
 
@@ -46,6 +46,7 @@ make tilt-golden     # rewrite testdata/golden/tilt_sessions.json from sessions.
 make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL); refuses the holdout month (D23)
 make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)
 make spark-check     # build the Spark image (Glue 6.1's Spark and Python, D51); ruff and pytest in it
+docker run --rm -e ZZ_SIM_REPORT=1 -v "$PWD":/repo:ro -w /repo/spark zugzwang-spark python -m pytest -q -s tests/test_no_tilt_bias.py -k report   # after make spark-check: the full simulation of the estimator's bias on synthetic players (D83)
 make spark-local IN=<parquet dir> OUT=<dir>   # sessions job in Docker: OUT/player_games and OUT/summary.json (counts only)
 make my-history [SITE=chesscom|lichess]   # Ryan's two accounts only, into data/personal/<site>/parquet (D33, D34); needs ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT, ZZ_CHESSCOM_USER, ZZ_LICHESS_USER
 make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs Hugging Face; footer and range reads only, 200 MB cap; exits 1 on a mismatch (D35)
@@ -150,7 +151,7 @@ Sections, in this order:
 Done and Deviations cover this session only. Open issues and questions carry forward until resolved; when one is resolved, say so once under Done, then drop it.
 
 ### Numbers and decisions
-- Measured numbers (test counts, game and row counts, runtimes, throughput, latency, cost, eval and research results) appear only in METRICS.md and the current docs/STATUS.md. Other docs, including this file, link to METRICS.md instead of stating numbers.
+- Measured numbers (test counts, game and row counts, runtimes, throughput, latency, cost, eval and research results) appear only in METRICS.md and the current docs/STATUS.md. Other docs, including this file, link to METRICS.md instead of stating numbers. The one exception is docs/findings.md, which may copy values from existing METRICS.md rows, each table naming its row (D82).
 - Cite a PR-branch commit as <sha> (PR #n).
 - Every METRICS.md row has a date and commit SHA, plus the dataset month and engine version for research results. Add new rows; never edit or delete an existing row. Never round up or estimate.
 - docs/decisions.md is append-only. Each entry has an ID and date in its header ("## D<n> — <YYYY-MM-DD> — <title>") and Decision / Alternative / Why / Tradeoff lines. To revise a decision, add a new entry that says "Supersedes D<n>"; never edit an old entry.

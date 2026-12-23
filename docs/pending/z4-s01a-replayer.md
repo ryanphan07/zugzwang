@@ -23,6 +23,12 @@ Tradeoff: a percentile can read up to 2% high; the text format is this repositor
 
 ## For docs/STATUS.md
 
+### Merge of main, 2026-12-23 (read with the sections below, which describe the branch before it)
+- Done: origin/main (d1ca02d) merged into the branch. One conflict, README.md's `make check` line, keeps both sides: main's workflow script tests and this branch's Kafka. Append-only files merged without conflict.
+- Done: README.md's "What is built" diagram, which came from main, now draws Kafka, the session tracker and its Postgres writes as built and local only. The game feed into Kafka, nudges and deployment stay planned.
+- Checks on the merged tree: `make check` exit 0; lint pass (holdout-test.sh's jq parts skipped here, CI runs them); Go tests pass with -race, 188 test functions (160 on main, `git grep -h '^func Test'`); ruff pass; pytest 99 passed, 2 skipped. `make load-smoke` exit 0; smoke numbers, not results.
+- Open: CLAUDE.md "Current phase" still lists Kafka as not yet in scope, which this branch and PR #30 contradict.
+
 ### Phase & state
 Z4 step 1 has its tool (superseding the phase order for this tool only): replay, measurements, `make load-smoke` [x]; the load test itself and its targets [ ].
 
