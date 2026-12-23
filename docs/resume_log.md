@@ -73,3 +73,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go parser on ECS Fargate to S3, PySpark local mode on ECS Fargate (D68-D75), Athena count check, Stockfish 19 on AWS Lambda, the run-holdout GitHub Actions workflow (D76, D77), player-level Poisson bootstrap with Holm correction against a pre-registered plan.
 **Measured:** METRICS.md rows dated 2026-12-22 for 2026-11 (count gate, parts written, "Spark month job", "Athena", "Spark task", "Spark family task", "Spark confirm task", and the "Holdout 2026-11:" engine, family, H1, H2 and confirmation rows; runs 50617152848 and 50972554035).
 **Unverified:** Ryan has not reviewed docs/findings.md.
+
+## 2026-12-23 — z2-s06b-findings-wording
+**Built:** A simulation that runs synthetic players of known strength through the real session and estimator code and shows the tilt estimator is biased; the findings page now states the results with that limit.
+**How:** Python, PySpark, Elo-style rating model, shared random draws across scenarios, player-level Poisson bootstrap, pytest in Docker.
+**Measured:** METRICS.md rows dated 2026-12-22 named "Exploratory, never confirmed: Holdout 2026-11: confirmation, secondary ..." and rows dated 2026-12-23 named "Simulation, not data: ...".
+**Unverified:** Ryan has not reviewed docs/findings.md. The simulation's inputs are assumptions, not fitted to the data.
