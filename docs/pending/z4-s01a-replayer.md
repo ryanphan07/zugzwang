@@ -1,6 +1,8 @@
 # Pending documents: Z4-S1a, branch z4-s01a-replayer (2026-12-22)
 For a later session to fold in; that session gives the decisions their numbers. Fold in z3-s02a-game-stream.md first: this branch is built on it. Text in the code that belongs to these decisions cites D4, D10, D28 and D29 only.
 
+A later merge of main the same day (with PRs #30 and #38) conflicted only in README.md. Its checks are in docs/STATUS.md.
+
 ## For docs/decisions.md
 
 ### D? — 2026-12-22 — The load tool replays synthetic games into a tracker it starts

@@ -6,8 +6,9 @@ Reads <data>/parquet/month=M/ (the parser's output, D45) and writes
 results_dir(): <data>/results/month=M/ for a full month (the prefix Athena
 reads) or <data>/results/smoke/month=M/days=N/ for a --days run (D71). It holds
 player_games/, summary.json (counts only), estimates.json (full month only)
-and _SUCCESS last; the family job (zugzwang.family, D73) later adds its own
-result next to them, which a month rerun deletes. A full run refuses a prefix
+and _SUCCESS last; the family job (zugzwang.family, D73) and the spread job
+(zugzwang.spread) later add their own results next to them, which a month rerun
+deletes. A full run refuses a prefix
 that already holds output unless --overwrite is given (D71). Every check runs
 before the step it guards; a failed check exits 1 and leaves no results/_SUCCESS.
 stdout carries counts, durations and paths, never a residual or an estimate.
@@ -36,6 +37,7 @@ PARSE_STATS = "_parse_stats.json"
 # Written by zugzwang.family (D73) into the same results prefix, computed from this job's player_games.
 FAMILY_JSON = "loss_type_family.json"
 FAMILY_SUCCESS = "_FAMILY_SUCCESS"
+SPREAD_JSON = "player_spread.json"  # written by zugzwang.spread, from the same player_games
 
 
 class CheckFailed(Exception):
@@ -146,8 +148,8 @@ def run(
         raise CheckFailed(f"{dst} already holds output; pass --overwrite to replace a full month (D71)")
 
     # Mark the month incomplete before touching anything under it. A family result
-    # computed from the old player_games goes too (D73).
-    for name in (SUCCESS, FAMILY_SUCCESS, FAMILY_JSON, "summary.json", "estimates.json"):
+    # or a spread computed from the old player_games goes too (D73).
+    for name in (SUCCESS, FAMILY_SUCCESS, FAMILY_JSON, SPREAD_JSON, "summary.json", "estimates.json"):
         fs.delete(spark, fs.join(dst, name))
 
     t = time.monotonic()

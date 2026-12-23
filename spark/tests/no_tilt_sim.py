@@ -34,6 +34,12 @@ class World:
     form_sd: float = 0.0  # rating points; one draw per session, unrelated to results
     rating_step: float = RATING_STEP
     mean_sessions: int = MEAN_SESSIONS
+    tilter_share: float = 1.0  # share of players the drop applies to
+
+    @property
+    def true_spread(self) -> float:
+        """Variance across players of the drop: it is `drop` for tilter_share of them and 0 for the rest."""
+        return self.drop**2 * self.tilter_share * (1 - self.tilter_share)
 
 
 def expected(diff: float) -> float:
@@ -43,9 +49,13 @@ def expected(diff: float) -> float:
 def season(world: World, player: int, seed: int):
     """Yields (start_s, rating, opponent_rating, score, treated) for one player's recorded games.
 
+    treated marks the games H1 or H2 treats, whether or not this player is one the drop applies to.
+
     Every world uses the same random draws in the same order, so worlds differ only in their rules.
     """
     rng = random.Random(f"{seed}:{player}")
+    # Its own generator, so the draws below are the same whatever the share is.
+    tilts = random.Random(f"tilter:{seed}:{player}").random() < world.tilter_share
     rating, now = STRENGTH, START_S
     sessions = 1 + int(rng.expovariate(1 / (world.mean_sessions - 1)))
     for s in range(-WARMUP_SESSIONS, sessions):
@@ -55,7 +65,7 @@ def season(world: World, player: int, seed: int):
             shown = round(rating)
             opponent = round(rating + rng.gauss(0, OPPONENT_SD))
             treated = streak >= H1_STREAK or (streak >= 1 and quick)
-            p = expected(STRENGTH + form - opponent) - (world.drop if treated else 0)
+            p = expected(STRENGTH + form - opponent) - (world.drop if treated and tilts else 0)
             score = 1.0 if rng.random() < p else 0.0
             if s >= 0:
                 yield now, shown, opponent, score, treated
@@ -68,7 +78,7 @@ def season(world: World, player: int, seed: int):
 
 
 def parsed_rows(spark: SparkSession, world: World, players: int, path: str, seed: int = SEED):
-    """The world as the parser's rows (sessions.INPUT_COLUMNS), and how many games the drop applies to.
+    """The world as the parser's rows (sessions.INPUT_COLUMNS), and how many games H1 or H2 treats.
 
     One row per game, the player's own: the opponent is only a rating, and the player's clock
     carries the whole game's length. All games are 3+0 blitz, with no draws.

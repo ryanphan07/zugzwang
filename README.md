@@ -10,7 +10,7 @@ Method, tables and limits: [docs/findings.md](docs/findings.md). Every measureme
 Zugzwang is not affiliated with Chess.com or Lichess.
 
 ## What is built
-Solid lines exist in this repository; dashed boxes and arrows are planned. The batch lane has run on AWS; the site runs only locally and does not yet read the batch results.
+Solid lines exist in this repository; dashed boxes and arrows are planned. The batch lane has run on AWS; the site and the game stream run only locally, and the site does not yet read the batch results.
 
 ```mermaid
 flowchart TB
@@ -31,7 +31,8 @@ flowchart TB
         db[("Postgres")]
     end
 
-    subgraph live["Live lane, local only"]
+    subgraph live["Live lane, local only; nudges planned"]
+        replay["replay-games<br/>own games from local Parquet"]
         kafka["Kafka"]
         tracker["Go session tracker"]
         nudge["Nudges between games<br/>live page and ntfy"]
@@ -50,9 +51,10 @@ flowchart TB
     api --> web
     web <--> db
 
-    api -.-> kafka
-    kafka --> tracker -.-> nudge
+    replay --> kafka --> tracker
     tracker --> db
+    api -.-> kafka
+    tracker -.-> nudge
     results -.-> curves -.-> db
     web -.-> deploy
 
@@ -70,7 +72,7 @@ flowchart TB
 ## Develop
 Requires Go (the version in [go.mod](go.mod)) and Docker (the Spark checks and the local Postgres run in containers). On WSL Ubuntu, first run `sudo apt install -y build-essential`: `go test -race` needs cgo and a C compiler.
 ```
-make check         # gofmt, go vet, workflow script tests, go test -race (starts Postgres and Kafka in Docker), then ruff and pytest for spark/ in Docker
+make check         # gofmt, go vet, workflow script tests, go test -race with Postgres and Kafka in Docker, then ruff and pytest for spark/ in Docker
 make build         # bin/zugzwang
 make spark-local IN=<parquet dir> OUT=<dir>   # the PySpark sessions job on parser output
 ```
