@@ -10,7 +10,7 @@ Method, tables and limits: [docs/findings.md](docs/findings.md). Every measureme
 Zugzwang is not affiliated with Chess.com or Lichess.
 
 ## What is built
-Solid lines exist in this repository; dashed boxes and arrows are planned. The batch lane has run on AWS; the site runs only locally and does not yet read the batch results.
+Solid lines exist in this repository; dashed boxes and arrows are planned. The batch lane has run on AWS; the site and the game stream run only locally, and the site does not yet read the batch results.
 
 ```mermaid
 flowchart TB
@@ -31,7 +31,8 @@ flowchart TB
         db[("Postgres")]
     end
 
-    subgraph live["Live lane, planned"]
+    subgraph live["Live lane, local only; nudges planned"]
+        replay["replay-games<br/>own games from local Parquet"]
         kafka["Kafka"]
         tracker["Go session tracker"]
         nudge["Nudges between games<br/>live page and ntfy"]
@@ -50,13 +51,15 @@ flowchart TB
     api --> web
     web <--> db
 
-    api -.-> kafka -.-> tracker -.-> nudge
-    tracker -.-> db
+    replay --> kafka --> tracker
+    tracker --> db
+    api -.-> kafka
+    tracker -.-> nudge
     results -.-> curves -.-> db
     web -.-> deploy
 
     classDef planned stroke-dasharray: 5 5
-    class kafka,tracker,nudge,curves,deploy planned
+    class nudge,curves,deploy planned
 ```
 
 ## What I'd show in an interview
@@ -69,7 +72,7 @@ flowchart TB
 ## Develop
 Requires Go (the version in [go.mod](go.mod)) and Docker (the Spark checks and the local Postgres run in containers). On WSL Ubuntu, first run `sudo apt install -y build-essential`: `go test -race` needs cgo and a C compiler.
 ```
-make check         # gofmt, go vet, workflow script tests, go test -race with Postgres, then ruff and pytest for spark/
+make check         # gofmt, go vet, workflow script tests, go test -race with Postgres and Kafka in Docker, then ruff and pytest for spark/ in Docker
 make build         # bin/zugzwang
 make spark-local IN=<parquet dir> OUT=<dir>   # the PySpark sessions job on parser output
 ```
@@ -100,6 +103,14 @@ Open the [local address](http://localhost:8080) once the site is up.
 | `ZZ_LISTEN` | the local port in [.env.example](.env.example) | the address the server binds |
 
 Only you can see your profile, and "Sign out and delete my data" removes every row and revokes the token. The profile of the account in `ZZ_LICHESS_USER` also shows the Chess.com account in `ZZ_CHESSCOM_USER`; no other profile shows Chess.com games. The session rules are the research job's, ported to Go and checked against it game by game (see [the decisions log](docs/decisions.md)).
+
+### Run the game stream
+Finished games go through a local Kafka topic, `game-results`, to a tracker that scores each one with the same session rules and writes `game_points` in Postgres. It is local only and nothing feeds it live games yet.
+```
+make tracker       # starts Kafka (127.0.0.1:5441) and Postgres, then the tracker; Ctrl-C finishes the batch and stops
+bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess ID>   # after signing in once; safe to repeat
+```
+`ZZ_KAFKA_BROKERS` (default `127.0.0.1:5441`) names the brokers. A batch's points, player states and next Kafka offset commit in one Postgres transaction, so a tracker killed at any point resumes with no game lost or scored twice; a test kills it with SIGKILL and compares every row with an uninterrupted run.
 
 ## Infrastructure
 AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, an ECS cluster with the parse and Spark tasks, the engine Lambda and the Athena tables). A Glue job is defined but switched off, because AWS denies Glue for this account. CI plans the main stack on pull requests that touch it or the code it ships, and applies from `main` only after Ryan approves the `aws-apply` environment. Priced resources are listed in [docs/budget.md](docs/budget.md).

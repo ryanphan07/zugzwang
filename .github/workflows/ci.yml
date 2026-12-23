@@ -16,7 +16,8 @@ jobs:
       - run: shellcheck .github/scripts/*.sh
   go:
     runs-on: ubuntu-latest
-    # The database tests run against a real Postgres (D79), the version compose.yaml pins.
+    # The database and stream tests run against a real Postgres (D79) and a real
+    # Kafka (D4), the images and Kafka settings of compose.yaml.
     services:
       postgres:
         image: postgres:17
@@ -28,7 +29,30 @@ jobs:
           - 5440:5432
         options: >-
           --health-cmd "pg_isready -U zugzwang -h 127.0.0.1" --health-interval 1s --health-timeout 3s --health-retries 60
+      kafka:
+        image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+        env:
+          KAFKA_NODE_ID: 1
+          KAFKA_PROCESS_ROLES: broker,controller
+          KAFKA_LISTENERS: PLAINTEXT://:5441,CONTROLLER://:9093
+          KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:5441
+          KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+          KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+          KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+          KAFKA_LOG_DIRS: /var/lib/kafka/data
+          KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+          KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+          KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+          KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+          KAFKA_GROUP_MIN_SESSION_TIMEOUT_MS: 1000
+          KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+        ports:
+          - 5441:5441
+        options: >-
+          --health-cmd "nc -z 127.0.0.1 5441" --health-interval 1s --health-timeout 3s --health-retries 60
     env:
+      ZZ_TEST_KAFKA_BROKERS: 127.0.0.1:5441
       ZZ_TEST_DATABASE_URL: postgres://zugzwang:zugzwang@127.0.0.1:5440/zugzwang?sslmode=disable
     steps:
       - uses: actions/checkout@v4

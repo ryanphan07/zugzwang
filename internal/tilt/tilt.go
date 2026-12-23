@@ -6,6 +6,7 @@
 package tilt
 
 import (
+	"encoding/json"
 	"math"
 	"sort"
 	"time"
@@ -109,6 +110,31 @@ type Session struct {
 	endS    float64
 }
 
+// sessionJSON is how a Session is stored between two runs of the tracker. JSON
+// keeps a float64 exactly, so a restored Session scores the next game the same.
+type sessionJSON struct {
+	Started bool    `json:"started"`
+	ID      string  `json:"id"`
+	Index   int     `json:"index"`
+	Streak  int     `json:"streak"`
+	EndS    float64 `json:"end_s"`
+}
+
+// MarshalJSON writes the whole of the Session.
+func (s Session) MarshalJSON() ([]byte, error) {
+	return json.Marshal(sessionJSON{s.started, s.id, s.index, s.streak, s.endS})
+}
+
+// UnmarshalJSON restores what MarshalJSON wrote.
+func (s *Session) UnmarshalJSON(data []byte) error {
+	var j sessionJSON
+	if err := json.Unmarshal(data, &j); err != nil {
+		return err
+	}
+	*s = Session{j.Started, j.ID, j.Index, j.Streak, j.EndS}
+	return nil
+}
+
 // Next places g, which must follow the player's earlier games in (start, game
 // ID) order, and fills its session columns.
 func (s *Session) Next(g *Game) {
@@ -132,6 +158,23 @@ func (s *Session) Next(g *Game) {
 	s.started, s.endS = true, g.endS
 }
 
+// NewGame is r's player's view of the game, without the session columns, which
+// Session.Next fills. other is the opponent's row of the same game: the
+// estimated end uses both clocks (D29).
+func NewGame(r, other *features.Row) Game { return newGame(r, timeUsedS(r)+timeUsedS(other)) }
+
+func newGame(r *features.Row, usedS float64) Game {
+	g := Game{
+		GameID: r.GameID, Color: r.Color, PlayerKey: r.PlayerKey, Start: r.UTCStart,
+		SpeedClass: SpeedClass(r.BaseSeconds, r.IncrementSeconds),
+		Score:      r.Score, Expected: ExpectedScore(r.Rating, r.OpponentRating),
+		startS: float64(r.UTCStart.UnixMicro()) / 1e6,
+	}
+	g.Residual = g.Score - g.Expected
+	g.endS = g.startS + usedS
+	return g
+}
+
 // Build returns every kept row as a Game, ordered by player, start and game ID.
 // It needs both rows of each game: the estimated end uses both clocks (D29).
 func Build(rows []features.Row) []Game {
@@ -145,15 +188,7 @@ func Build(rows []features.Row) []Game {
 		if Excluded(r) {
 			continue
 		}
-		g := Game{
-			GameID: r.GameID, Color: r.Color, PlayerKey: r.PlayerKey, Start: r.UTCStart,
-			SpeedClass: SpeedClass(r.BaseSeconds, r.IncrementSeconds),
-			Score:      r.Score, Expected: ExpectedScore(r.Rating, r.OpponentRating),
-			startS: float64(r.UTCStart.UnixMicro()) / 1e6,
-		}
-		g.Residual = g.Score - g.Expected
-		g.endS = g.startS + used[r.GameID]
-		games = append(games, g)
+		games = append(games, newGame(r, used[r.GameID]))
 	}
 	sort.Slice(games, func(i, j int) bool {
 		a, b := &games[i], &games[j]

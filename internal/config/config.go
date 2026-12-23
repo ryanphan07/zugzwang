@@ -15,6 +15,9 @@ import (
 // localDatabaseURL is compose.yaml's Postgres, reachable from this machine only.
 const localDatabaseURL = "postgres://zugzwang:zugzwang@127.0.0.1:5440/zugzwang?sslmode=disable"
 
+// localKafkaBroker is compose.yaml's Kafka.
+const localKafkaBroker = "127.0.0.1:5441"
+
 // Config holds the settings the CLI needs. Each command validates the ones it uses.
 type Config struct {
 	ContactEmail  string // ZZ_CONTACT_EMAIL, sent in the User-Agent
@@ -28,6 +31,7 @@ type Config struct {
 	TokenKey      string // ZZ_TOKEN_KEY, base64 of the 32-byte key that encrypts Lichess tokens (D79)
 	BaseURL       string // ZZ_BASE_URL, the address players open; the OAuth redirect is under it
 	Listen        string // ZZ_LISTEN, the address serve binds
+	KafkaBrokers  string // ZZ_KAFKA_BROKERS, comma-separated host:port, for tracker and replay-games
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -48,12 +52,16 @@ func Load(envFile string) (Config, error) {
 		TokenKey:      os.Getenv("ZZ_TOKEN_KEY"),
 		BaseURL:       strings.TrimRight(os.Getenv("ZZ_BASE_URL"), "/"),
 		Listen:        os.Getenv("ZZ_LISTEN"),
+		KafkaBrokers:  os.Getenv("ZZ_KAFKA_BROKERS"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"
 	}
 	if c.DatabaseURL == "" {
 		c.DatabaseURL = localDatabaseURL
+	}
+	if c.KafkaBrokers == "" {
+		c.KafkaBrokers = localKafkaBroker
 	}
 	if c.BaseURL == "" {
 		c.BaseURL = "http://localhost:8080"

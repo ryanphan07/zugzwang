@@ -1,5 +1,6 @@
-# Local services for `make serve` and the database tests (D79). The password is
-# for this machine only: the port is bound to 127.0.0.1.
+# Local services for `make serve`, `make tracker` and the database and stream
+# tests (D79). Every port is bound to 127.0.0.1; the password is for this
+# machine only.
 name: zugzwang
 services:
   postgres:
@@ -18,5 +19,41 @@ services:
       interval: 1s
       timeout: 3s
       retries: 60
+  # One broker in KRaft mode (D4). ci.yml's service container repeats this
+  # image and environment; keep the two the same.
+  kafka:
+    image: apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:5441,CONTROLLER://:9093
+      # Clients are told this address, so the port is the same inside and outside.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:5441
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # One broker, so its internal topics cannot have three replicas.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # Topics are created by the program, with a fixed partition count.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # The crash test kills trackers and waits for the group to drop them; the
+      # default minimum of 6 s would make each restart that slow.
+      KAFKA_GROUP_MIN_SESSION_TIMEOUT_MS: 1000
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "127.0.0.1:5441:5441"
+    volumes:
+      - kafka:/var/lib/kafka/data
+    healthcheck:
+      # The port opens only once the broker has left recovery and serves clients.
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5441"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
 volumes:
   postgres:
+  kafka:
