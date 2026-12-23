@@ -31,13 +31,13 @@ flowchart TB
         db[("Postgres")]
     end
 
-    subgraph live["Live lane, local only"]
+    subgraph live["Live lane, local only; nudges planned"]
         follow["Go follower<br/>finished games"]
+        replay["replay-games<br/>own games from local Parquet"]
         kafka["Kafka"]
         tracker["Go session tracker"]
+        nudge["Nudges between games<br/>live page and ntfy"]
     end
-
-    nudge["Nudges between games<br/>live page and ntfy"]
 
     curves["Population curves on profiles"]
     deploy["Site deployed on EC2"]
@@ -52,7 +52,9 @@ flowchart TB
     api --> web
     web <--> db
 
-    api --> follow --> kafka --> tracker --> db
+    api --> follow --> kafka
+    replay --> kafka --> tracker
+    tracker --> db
     follow <--> db
     tracker -.-> nudge
     results -.-> curves -.-> db
@@ -72,7 +74,7 @@ flowchart TB
 ## Develop
 Requires Go (the version in [go.mod](go.mod)) and Docker (the Spark checks and the local Postgres run in containers). On WSL Ubuntu, first run `sudo apt install -y build-essential`: `go test -race` needs cgo and a C compiler.
 ```
-make check         # gofmt, go vet, workflow script tests, go test -race (starts Postgres and Kafka in Docker), then ruff and pytest for spark/
+make check         # gofmt, go vet, workflow script tests, go test -race with Postgres and Kafka in Docker, then ruff and pytest for spark/ in Docker
 make build         # bin/zugzwang
 make spark-local IN=<parquet dir> OUT=<dir>   # the PySpark sessions job on parser output
 ```

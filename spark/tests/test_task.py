@@ -46,6 +46,12 @@ def test_refused_before_spark_starts(data, env, message, capsys):
     assert message in capsys.readouterr().err
 
 
+def test_job_spread_is_accepted_with_its_own_arguments(capsys):
+    argv = ["--job", "spread", "--month", MONTH, "--data", "s3://zz-data-x", "--overwrite"]
+    assert task.main(argv, {}) == 2  # past the argument parser, stopped at the path check
+    assert "use s3a://" in capsys.readouterr().err
+
+
 def test_preflight_allows_s3a_with_region_and_local_paths():
     assert task.preflight("s3a://zz-data-x", {"AWS_REGION": "us-east-2"}) is None
     assert task.preflight("/tmp/data", {}) is None
