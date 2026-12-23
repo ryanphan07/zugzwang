@@ -504,3 +504,15 @@ Decision:
 Alternative: keep planning and review in claude.ai; label-gated merges in CI; a second, hand-kept file of active decisions.
 Why: planning, reviewing and building on one Claude plan ran into its weekly limit. A different model has different blind spots than the one that wrote the code. Labels would add clicks to every merge, and a second decisions file would drift from this one.
 Tradeoff: the planner sees a snapshot, so each brief needs a fresh import. The hook covers the edit tools only, so a shell edit is caught later, by pr-guard and at the merge. A session that misjudges a title can miss a decision; the brief names the ones that matter. Supersedes the part of D22 about the planning project naming the launch model.
+
+## D82 — 2026-12-22 — The findings draft may copy numbers from METRICS.md
+Decision: docs/findings.md may state results, but only values copied from existing METRICS.md rows, each table naming the row it comes from. The rule that numbers live only in METRICS.md and STATUS.md stays for every other document.
+Alternative: a findings page with links and no numbers; generating the page from confirmation.json.
+Why: a findings page without numbers says nothing, and a copied value with its row named can be checked in one search.
+Tradeoff: a value lives in two places, so a corrected METRICS.md row means editing the page too.
+
+## D83 — 2026-12-23 — The findings page drops the prepared headline and names the method's bias
+Decision: docs/findings.md says what was measured ("not confirmed", both drops under the floor) and does not use the headline docs/analysis-plan.md prepared for that case, "most tilt is variance" (brief Z2-S6b). This replaces only that sentence of "If H1 and H2 fail"; the plan's session coach is not decided here. The page also states the method's bias from a simulation: spark/tests/no_tilt_sim.py runs players of fixed strength through sessions.build and estimate.estimate unchanged. Its results are METRICS.md rows prefixed "Simulation, not data:", and the page copies them under D82. No definition, threshold, test or verdict changes, and no result is corrected for the bias. This entry is written after both months ran.
+Alternative: keep the headline; argue the bias with arithmetic only; correct the estimates by the simulated bias; extend D82 to numbers that have no METRICS.md row.
+Why: failing to reach the floor is not evidence of no effect when the simulation's players without tilt score above zero on H1 by more than the floor. Correcting by a simulated number would replace a measured result with an assumption. A row keeps each value dated, tied to a commit and checkable in one search.
+Tradeoff: the public headline differs from the pre-registered one, and METRICS.md now holds rows that measure the method, not players. The size of the bias depends on assumed values (rating points for an even loss, sessions and games per player, form swings, one speed, no draws, stopping at random): the simulation shows the bias exists and can have either sign, not how large it is in the real months.

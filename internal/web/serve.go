@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+// newServer is the server Serve runs: h behind the page deadline.
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           withDeadline(h, pageWait),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      signInWait + revokeWait + 15*time.Second, // sign-in may wait for Lichess
+		IdleTimeout:       2 * time.Minute,
+	}
+}
+
 // Serve answers requests on listen until ctx ends, then gives open requests ten
 // seconds to finish.
 func Serve(ctx context.Context, listen string, h http.Handler) error {
@@ -16,13 +27,7 @@ func Serve(ctx context.Context, listen string, h http.Handler) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{
-		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      signInWait + revokeWait + 15*time.Second, // sign-in may wait for Lichess
-		IdleTimeout:       2 * time.Minute,
-	}
+	srv := newServer(h)
 	slog.Info("listening", "address", listen)
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(ln) }()
