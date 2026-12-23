@@ -18,8 +18,8 @@ Tradeoff: a page that would have answered after 5 seconds now fails, and the pla
 ## METRICS rows
 | metric | value | date | how measured | commit |
 |---|---|---|---|---|
-| Stalled-database test, GET /profile without the page deadline, lock released after 3 s: time to answer (status 200), s | 3.015678681 | 2026-12-23 | go test on this laptop, temporary test (not committed) running the stall against the unwrapped handler; a test, not production | 1d8fdc2 |
-| Stalled-database test, GET /profile with a 200 ms test deadline: time to answer (status 500), ms | 211.325386 | 2026-12-23 | go test -race -run Deadline -v ./internal/web (TestDeadlineStalledDatabase); a test, not production | 1d8fdc2 |
+| Stalled-database test, GET /profile without the page deadline, lock released after 3 s: time to answer (status 200), s | 3.015678681 | 2026-12-23 | go test on this laptop, temporary test (not committed) running the stall against the unwrapped handler; a test, not production | 1d8fdc2 (PR #36) |
+| Stalled-database test, GET /profile with a 200 ms test deadline: time to answer (status 500), ms | 211.325386 | 2026-12-23 | go test -race -run Deadline -v ./internal/web (TestDeadlineStalledDatabase); a test, not production | 1d8fdc2 (PR #36) |
 
 ## Resume log entry
 ## 2026-12-23 — z3-s01b-page-deadline
