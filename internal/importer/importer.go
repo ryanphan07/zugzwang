@@ -1,6 +1,11 @@
 // Package importer brings a signed-in player's own history into Postgres and
 // computes their profile cells. One worker imports one player at a time, and
 // every request goes through internal/history and internal/sources (D2, D11).
+//
+// A Lichess history is read oldest first in slices, each saved before the next
+// is asked for. What is stored is therefore always the whole history up to some
+// moment, so a later import starts from the newest stored game, and the one
+// request slot is free between slices.
 package importer
 
 import (
@@ -32,6 +37,12 @@ const (
 	maxQueued  = 100           // players waiting; more are turned away
 	maxRunTime = 2 * time.Hour // one player's import, so one huge history cannot hold the worker forever
 	batchRows  = 5000
+	// sliceGames takes about 12 s at Lichess's 25 games a second for anonymous
+	// exports, so sign-in's two calls fit its 45 s even if each waits for one.
+	sliceGames = 300
+	// overlap is how far before the newest stored game an import starts: a game
+	// can start earlier and finish later. The games key drops the repeats.
+	overlap = 24 * time.Hour
 )
 
 // State is where an import stands.
@@ -69,6 +80,7 @@ type Options struct {
 	LichessURL    string // empty means the real sites; tests point them at httptest
 	ChessComURL   string
 	Now           func() time.Time
+	SliceGames    int // most games one Lichess request asks for; 0 means 300
 }
 
 // IsOwner reports whether a Lichess ID is the configured owner's, the only
@@ -114,6 +126,9 @@ type Importer struct {
 
 // New returns an Importer whose jobs end when ctx does.
 func New(ctx context.Context, opts Options) *Importer {
+	if opts.SliceGames <= 0 {
+		opts.SliceGames = sliceGames
+	}
 	return &Importer{opts: opts, base: ctx, queue: make(chan *job, maxQueued), jobs: map[string]*job{}}
 }
 
@@ -208,57 +223,91 @@ func (im *Importer) run(j *job) {
 			break
 		}
 		start := time.Now()
-		added, rows, err := im.site(ctx, j, s.site, s.name, s.account)
+		added, rows, slices, err := im.site(ctx, j, s.site, s.name, s.account)
 		if j.ctx.Err() != nil {
-			slog.Info("import cancelled", "site", s.site, "duration", time.Since(start).Round(time.Millisecond))
+			slog.Info("import cancelled", "site", s.site, "slices", slices, "duration", time.Since(start).Round(time.Millisecond))
 			break
 		}
 		if err != nil {
 			done.Err[s.site] = message(err, s.name)
-			slog.Error("import failed", "site", s.site, "error", scrub(err, j.user, s.account), "duration", time.Since(start).Round(time.Millisecond))
+			slog.Error("import failed", "site", s.site, "slices", slices, "rows_added", added, "error", scrub(err, j.user, s.account), "duration", time.Since(start).Round(time.Millisecond))
 			continue
 		}
-		slog.Info("import finished", "site", s.site, "rows", rows, "rows_added", added, "duration", time.Since(start).Round(time.Millisecond))
+		slog.Info("import finished", "site", s.site, "slices", slices, "rows", rows, "rows_added", added, "duration", time.Since(start).Round(time.Millisecond))
 	}
 	j.set(done)
 }
 
-// site imports one site's history and recomputes its profile cells.
-func (im *Importer) site(ctx context.Context, j *job, site, name, account string) (added int64, rows int, err error) {
-	j.set(Status{State: Running, Step: "Downloading your " + name + " games"})
-	if err := os.MkdirAll(im.dir(), 0o700); err != nil {
-		return 0, 0, err
-	}
-	dir, err := os.MkdirTemp(im.dir(), "job-")
+// site brings one site's new games into the database and then recomputes its
+// profile cells. It returns the rows added, the rows stored and the number of
+// slices asked for. If a slice fails, the slices before it stay saved and the
+// old profile stays.
+func (im *Importer) site(ctx context.Context, j *job, site, name, account string) (added int64, rows, slices int, err error) {
+	newest, err := im.opts.Store.LastStart(ctx, j.user, site)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	defer os.RemoveAll(dir)
-
-	base := im.opts.LichessURL
+	opts := history.Options{Site: site, User: account, AllowedUser: account, Salt: im.opts.Salt, BaseURL: im.opts.LichessURL, Now: im.opts.Now}
+	if !newest.IsZero() {
+		opts.Since = newest.Add(-overlap)
+	}
 	if site == history.SiteChessCom {
-		base = im.opts.ChessComURL
+		opts.BaseURL = im.opts.ChessComURL // one run: it asks for one month at a time
+	} else {
+		opts.Max = im.opts.SliceGames
 	}
-	res, err := history.Run(ctx, counting{im.opts.Client, &j.bytes}, history.Options{
-		Site: site, User: account, AllowedUser: account, DataDir: dir, Salt: im.opts.Salt, BaseURL: base, Now: im.opts.Now,
-	})
-	if err != nil && !errors.Is(err, parse.ErrNoGames) { // no games yet is an empty profile, not a failure
-		return 0, 0, err
+	var previous time.Time // the last start of the slice before
+	for {
+		if err := ctx.Err(); err != nil {
+			return added, 0, slices, err
+		}
+		slices++
+		n, last, err := im.slice(ctx, j, name, opts)
+		added += n
+		if errors.Is(err, parse.ErrNoGames) { // no games, or no more: not a failure
+			break
+		}
+		if err != nil {
+			return added, 0, slices, err
+		}
+		// Not "fewer than Max games": Lichess does not promise full slices.
+		if site == history.SiteChessCom || !last.After(previous) {
+			break
+		}
+		previous, opts.Since = last, last
 	}
 
-	j.set(Status{State: Running, Step: "Saving your " + name + " games"})
-	if err == nil {
-		if added, err = im.save(ctx, j.user, site, res.OutDir); err != nil {
-			return 0, 0, err
-		}
-	}
 	j.set(Status{State: Running, Step: "Computing your " + name + " profile"})
 	all, err := im.opts.Store.Games(ctx, j.user, site)
 	if err != nil {
-		return 0, 0, err
+		return added, 0, slices, err
 	}
 	cells := tilt.Cells(tilt.Build(all), features.PlayerKey(im.opts.Salt, account))
-	return added, len(all), im.opts.Store.SaveProfile(ctx, j.user, site, cells)
+	return added, len(all), slices, im.opts.Store.SaveProfile(ctx, j.user, site, cells)
+}
+
+// slice downloads and saves one run of history.Run, in a directory of its own
+// that is gone when it returns. It returns the rows added and the start of the
+// last game read.
+func (im *Importer) slice(ctx context.Context, j *job, name string, opts history.Options) (int64, time.Time, error) {
+	j.set(Status{State: Running, Step: "Downloading your " + name + " games"})
+	if err := os.MkdirAll(im.dir(), 0o700); err != nil {
+		return 0, time.Time{}, err
+	}
+	dir, err := os.MkdirTemp(im.dir(), "job-")
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	defer os.RemoveAll(dir)
+
+	opts.DataDir = dir
+	res, err := history.Run(ctx, counting{im.opts.Client, &j.bytes}, opts)
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	j.set(Status{State: Running, Step: "Saving your " + name + " games"})
+	added, err := im.save(ctx, j.user, opts.Site, res.OutDir)
+	return added, res.LastStart, err
 }
 
 // save streams the Parquet rows history wrote into the games table.

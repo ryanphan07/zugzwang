@@ -9,11 +9,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ryanphan07/zugzwang/internal/features"
 	"github.com/ryanphan07/zugzwang/internal/parse"
+	"github.com/ryanphan07/zugzwang/internal/pgn"
 	"github.com/ryanphan07/zugzwang/internal/sources"
 )
 
@@ -71,16 +73,63 @@ func (l *rowList) Write(rows []features.Row) error {
 	return nil
 }
 
+// sliceAllowErrors is D27's 1% of the importer's 300-game slice. The share alone
+// would let one unreadable game fail a small slice, and with it every later
+// import.
+const sliceAllowErrors = 3
+
+// lichessSliceURL exports at most max finished rated games, oldest first, from
+// since on.
+func lichessSliceURL(base, user string, since time.Time, max int) string {
+	u := fmt.Sprintf("%s&ongoing=false&sort=dateAsc&max=%d", lichessUserURL(base, user), max)
+	if !since.IsZero() {
+		u += fmt.Sprintf("&since=%d", since.UnixMilli())
+	}
+	return u
+}
+
+// lastStart is a parse.Options.Normalize hook that changes nothing and keeps the
+// latest start of the games that parse. A game whose headers cannot be read does
+// not count: a next slice starting at it could hold nothing but it, and fail.
+// The parser's workers call the hook at once.
+type lastStart struct {
+	salt string
+	mu   sync.Mutex
+	at   time.Time
+}
+
+func (l *lastStart) see(g *pgn.Game) error {
+	if _, _, err := features.Rows(g, l.salt); err != nil {
+		return nil // the parser counts it
+	}
+	at, err := time.Parse("2006.01.02 15:04:05", g.Headers["UTCDate"]+" "+g.Headers["UTCTime"])
+	if err != nil {
+		return nil // only a dropped game gets here without a readable start
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if at.After(l.at) {
+		l.at = at
+	}
+	return nil
+}
+
 // runLichess streams the account's rated games, with clocks and openings, in
-// one request to dir/raw.pgn, then parses it. Lichess's export is the same PGN
-// as the monthly files, so it goes through the parser unchanged. A rerun
-// refetches everything and replaces the output.
+// one request to dir/raw.pgn, then parses it: all of them, or one slice when
+// opts.Max is set. Lichess's export is the same PGN as the monthly files, so it
+// goes through the parser unchanged. A rerun refetches and replaces the output.
 func runLichess(ctx context.Context, client Getter, opts Options, dir string) (Result, error) {
 	base := opts.BaseURL
 	if base == "" {
 		base = LichessBaseURL
 	}
 	u := lichessUserURL(base, opts.AllowedUser)
+	last := &lastStart{salt: opts.Salt}
+	parsing := parse.Options{Salt: opts.Salt, Normalize: last.see}
+	if opts.Max > 0 {
+		u = lichessSliceURL(base, opts.AllowedUser, opts.Since, opts.Max)
+		parsing.AllowErrors = sliceAllowErrors
+	}
 	res := Result{}
 	raw := filepath.Join(dir, "raw.pgn")
 	for attempt := 0; ; attempt++ {
@@ -109,6 +158,7 @@ func runLichess(ctx context.Context, client Getter, opts Options, dir string) (R
 		return res, err
 	}
 	defer f.Close()
-	res.Stats, res.OutDir, err = toParquet(ctx, f, dir, parse.Options{Salt: opts.Salt})
+	res.Stats, res.OutDir, err = toParquet(ctx, f, dir, parsing)
+	res.LastStart = last.at // every worker has exited
 	return res, err
 }
