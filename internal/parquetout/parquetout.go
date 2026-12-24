@@ -18,6 +18,11 @@ const (
 	rowsPerGroup       = 200_000 // bounds the writer's memory
 	batchRows          = 1024
 	partPattern        = "part-*.parquet"
+	// parquetGoVersion is the parquet-go version in go.mod. It goes into each
+	// file's created_by, which parquet-go would otherwise take from the binary's
+	// build info: test binaries differ between Go releases, and so would the
+	// fixtures.
+	parquetGoVersion = "0.25.1"
 )
 
 // Writer writes rows of type T (the parser's features.Row, the labeler's
@@ -149,7 +154,8 @@ func (w *Writer[T]) openFile() error {
 	w.parts++
 	w.pw = parquet.NewGenericWriter[T](f,
 		parquet.Compression(&parquet.Zstd),
-		parquet.MaxRowsPerRowGroup(rowsPerGroup))
+		parquet.MaxRowsPerRowGroup(rowsPerGroup),
+		parquet.CreatedBy("github.com/parquet-go/parquet-go", parquetGoVersion, ""))
 	return nil
 }
 

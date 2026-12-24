@@ -30,7 +30,7 @@ services:
     cpus: 1
     mem_limit: 256m
     environment:
-      # One CPU: Go 1.24 and pgxpool would otherwise size themselves from the host's cores.
+      # One CPU, stated outright; pgxpool's default size counts the host's cores, so it is set in the URL.
       GOMAXPROCS: "1"
       ZZ_DATABASE_URL: postgres://zugzwang:zugzwang@postgres:5432/zz_siteload?sslmode=disable&pool_max_conns=4
       # Throwaway values run.sh makes for each run.

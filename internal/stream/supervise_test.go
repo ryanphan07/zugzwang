@@ -103,7 +103,7 @@ func (p *proxy) accept(l net.Listener) {
 	}
 }
 
-const trackerApp = "supervised tracker" // its connections' name in pg_stat_activity
+const trackerApp = "supervised-tracker" // its connections' name in pg_stat_activity
 
 // throughProxy opens a second Store on conn's database that connects through a
 // proxy, for the tracker alone.
@@ -466,6 +466,7 @@ func TestTemporary(t *testing.T) {
 		{"refused connection", refusedDial, true},
 		{"refused Postgres connection", refusedConnect, true},
 		{"deadline", context.DeadlineExceeded, true},
+		{"connection closed mid-statement", pgconn.ErrConnClosed, true},
 		{"EOF", io.EOF, true},
 		{"unexpected EOF", io.ErrUnexpectedEOF, true},
 		{"leader moved", kerr.NotLeaderForPartition, true},
