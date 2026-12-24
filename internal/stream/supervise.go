@@ -126,6 +126,9 @@ func temporary(err error) bool {
 	var network *net.OpError
 	return errors.As(err, &connect) || errors.As(err, &network) ||
 		pgconn.SafeToRetry(err) || // nothing was sent, for example on a closed connection
+		// The connection died during a statement. pgx will not call that safe to
+		// retry, but a new attempt starts at the offsets in Postgres either way.
+		errors.Is(err, pgconn.ErrConnClosed) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, context.DeadlineExceeded) || // a frozen database reaches batchTimeout
 		kerr.IsRetriable(err)

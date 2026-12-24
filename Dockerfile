@@ -1,6 +1,6 @@
 # Parser image for the month parse on ECS Fargate (D45). CI builds and pushes it
 # to ECR zz-parser on main; the task definition runs `zugzwang parse ...`.
-FROM golang:1.24-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
