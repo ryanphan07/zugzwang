@@ -643,3 +643,54 @@ Decision: go.mod and the three images use Go 1.27.5. pgx v5.13.0, klauspost/comp
 Alternative: Go 1.26, which loses support sooner; staying on 1.24, which gets no fixes; scanning in ci.yml, which lets a new advisory block an unrelated PR.
 Why: the Go team fixes only the two newest releases, and 1.26 leaves support when 1.28 ships. A new attempt of the tracker starts at the offsets in Postgres, so retrying after a connection died mid-statement is safe even if the statement reached the server.
 Tradeoff: Go needs a bump about twice a year, and an advisory with no fix yet turns the weekly run red.
+
+## D102 — 2026-12-23 — The spread job runs through run-spark on the discovery month only
+Decision: run-spark takes job=spread for the discovery month. check refuses it with days, under ZZ_HOLDOUT=1 and, like every job there, for 2026-11. The job summary shows one row per speed from player_spread.json under a fixed exploratory notice.
+Alternative: allow the holdout month too.
+Why: the job is exploratory, and nothing about the holdout month needs it.
+Tradeoff: one month only, so the result cannot be checked against a second one.
+
+## D103 — 2026-12-24 — The site follows games itself and reports its health
+Decision:
+- `zugzwang serve` runs the Lichess follower with the same sources.Client as sign-in and imports, so D2's one request at a time holds for the whole site. `zugzwang follow` is removed.
+- Only the follower needs Kafka. When Kafka does not answer, it tries again after 1 s, doubling to 60 s, and the site stays up.
+- Each followed player is Connecting, Connected or Full (past ZZ_FOLLOW_MAX), and /session says which. The state is in memory only.
+- `GET /healthz` pings Postgres with a 2 s limit: 200 `ok` or 503 `database unavailable`. It reads no session and is not in the request log.
+Alternative: keep `follow` as its own process with a lock or a slot shared through Postgres; store the state in Postgres; check Kafka and Lichess in /healthz too.
+Why: one process gives one slot without coordination, and two followers close each other's streams. The state describes open connections, so it means nothing after a restart. A supervisor that restarted the site because Kafka or Lichess is away would drop working sign-ins and bring nothing back.
+Tradeoff: a restart of the site also drops every event stream (the export after reconnecting recovers the games), and the follower's exports now compete with sign-in for the slot. /healthz says nothing about following.
+
+## D104 — 2026-12-24 — The live host in Terraform, behind a switch that is off
+Decision: infra/main/host.tf describes the one EC2 host of D7 behind `live_host_enabled` (default false): a t3.small (x86_64) with standard CPU credits in a public subnet, with a public IPv4 address, no inbound rule and HTTPS out only; shell access through SSM Session Manager; IMDSv2 with a hop limit of 1; AWS's ECS-optimized Amazon Linux 2023 image, with later image changes ignored. Postgres and Kafka data go on a separate encrypted 20 GB gp3 volume that takes a final snapshot when Terraform deletes it. The user data masks the ECS agent first and unmasks it last, makes a filesystem only when blkid finds none, and makes the agent require the /data mount. zz-apply may manage instance profiles under /zz/ and pass /zz/ roles to EC2; the workload boundary gains the ECS agent's and Session Manager's actions, listed one by one. The boundary and the host role leave out three actions of AWS's managed ECS policy (ecs:CreateCluster, ecs:TagResource, ecs:ListTagsForResource): the cluster exists and the agent's tag features are off.
+Alternative: t4g.small, a little cheaper, but every image here is x86_64; t3.micro, with half the memory; a private subnet with a NAT gateway (not allowed, D4, D7); SSH with a key and an open port; data on the root disk; the managed policies AmazonEC2ContainerServiceforEC2Role and AmazonSSMManagedInstanceCore, which allow more than needed (the second reads any SSM parameter).
+Why: replacing the machine keeps the data, a missing disk stops the services instead of starting an empty database, and the merge creates nothing billable.
+Tradeoff: 2 GB of memory plus 2 GB of swap is tight for Kafka, Postgres and monitoring, and nobody has measured whether they fit. Security patches in newer images arrive only when someone replaces the host on purpose. With standard credits a busy host slows down instead of costing more. A change to the user data replaces the machine.
+
+## D105 — 2026-12-24 — Waiting and running imports are stored in Postgres and resume after a restart
+Decision:
+- import_jobs holds one row per player and site (migration 0004). `Start` writes it before queueing; a job that ends, well or badly, removes it; a shutdown or crash leaves it. Deleting the user cascades.
+- `Run` restores the rows, oldest first, before its first job. attempts counts starts; a row with 3 is dropped, as is a Chess.com row whose player is no longer the owner (D78). A new sign-in resets the count.
+- A failure to write, read or remove a row is logged and never refuses an import. Each such query has 2 s of its own.
+- A `Start` that arrives before the restore keeps one job per player: the restore adds the stored sites to it.
+- Adds to D79's import worker and D100 (Z3-S2d), which makes running an import again cheap.
+Alternative: the queue in Kafka; guess from missing profile rows; repeat failed imports.
+Why: a missing profile cannot show that a later import was interrupted; the counter stops an import that takes the process down from doing so at every start.
+Tradeoff: a clean deploy counts as an attempt like a crash does, so an import interrupted by 3 deploys is given up (its saved slices stay, and a retry or sign-in continues).
+
+## D106 — 2026-12-24 — Staleness of the consumer lag is its own metric; the series only for a report
+Decision: the tracker keeps the latest and largest consumer lag in fixed fields and exports `zugzwang_tracker_consumer_lag_age_seconds`, the seconds since the last successful sample (or since the start), by the monotonic clock. The one-second series is kept only after `Metrics.KeepSeries()`, which `tracker -report` calls.
+Alternative: hide the lag while sampling fails; keep a bounded ring of samples.
+Why: a hidden lag looks like a tracker that never started. Only the report reads the series, and it was growing by one entry a second on a host with 2 GB.
+Tradeoff: during an outage the lag gauge still shows the old value, so it must be read with the age. A tracker run with -report still grows.
+
+## D107 — 2026-12-24 — Tracker alarms are Prometheus rules in the repo, unit-tested in CI
+Decision: monitoring/ holds the scrape config (tracker on 127.0.0.1:9101 every 15 s), four alarms (TrackerDown, TrackerLagUnknown, TrackerStuck, TrackerRejects) and their promtool tests; monitoring/check.sh runs them in the Prometheus image pinned by digest, and CI runs the script.
+Alternative: write the alarms on the host when it exists; Grafana alerts.
+Why: an alarm is known to fire, and to stay quiet, before there is a host.
+Tradeoff: the thresholds are untried on real traffic, and nothing sends the alarms anywhere yet. Updating Prometheus means changing the digest by hand.
+
+## D108 — 2026-12-24 — First sign-ins are counted per day, with nothing about who
+Decision: table signup_days(day, players). SignIn adds 1 to today's UTC row in the transaction that creates the user, only when the user row is new. Migration 0005 fills it once from the accounts that exist. `go run ./cmd/signups` prints the days, first_signins_total, accounts_now and following_now; it reads ZZ_DATABASE_URL from the environment only and never migrates. "Delete my data" does not change the counts. The total is "first sign-ins", never "different people": a player who deletes their data and signs in again is counted twice.
+Alternative: count the users table; keep a salted hash of each Lichess name; a public counter on a page.
+Why: deletion removes the users row, so counting it would shrink. A salted hash of a name is still personal data. Nobody has decided on a public counter. The count cannot be rebuilt later, so it starts before the first real sign-in.
+Tradeoff: repeat sign-ups after deletion are counted again. Every new player's sign-in updates the same row, so they commit one after another. A day with a count of 1 says that one person first signed in that day, though not who.
