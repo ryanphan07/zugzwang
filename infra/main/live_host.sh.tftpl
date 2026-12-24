@@ -1,0 +1,82 @@
+#!/bin/bash
+# User data of the live host (host.tf). cloud-init runs it as root on a new
+# machine's first boot; the output is in /var/log/cloud-init-output.log. The
+# data volume may be empty or carry the data of the machine before this one.
+#
+# The ECS agent stays masked until the last step, so if anything here fails no
+# container starts, and Postgres can never create an empty database on the
+# root disk.
+set -euo pipefail
+
+VOLUME_ID="${volume_id}"
+CLUSTER="${cluster}"
+
+# Any failure, even after the unmask at the end, leaves the agent masked.
+on_exit() {
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    systemctl mask ecs.service
+    echo "live host setup failed with $rc; ecs.service is masked" >&2
+  fi
+  exit "$rc"
+}
+trap on_exit EXIT
+
+# Mask first. ecs.service waits for cloud-init to finish, so it has not started.
+systemctl mask ecs.service
+
+# 1. Find the volume by its ID. Terraform attaches it only once the machine is
+# running, so wait up to 5 minutes. udev drops the dash: vol-0ab... is vol0ab...
+DEV="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$(echo "$VOLUME_ID" | tr -d -)"
+for _ in $(seq 60); do
+  if [ -b "$DEV" ]; then break; fi
+  sleep 5
+done
+if [ ! -b "$DEV" ]; then
+  echo "data volume $VOLUME_ID did not appear at $DEV within 5 minutes" >&2
+  exit 1
+fi
+
+# 2. Make a filesystem only on an empty disk. blkid exits 2 when it finds
+# nothing; any other failure stops here instead of being read as "empty".
+# mkfs.xfs without -f also refuses a disk that already holds a filesystem.
+found=0
+blkid -p "$DEV" || found=$?
+if [ "$found" -eq 2 ]; then
+  mkfs.xfs "$DEV"
+elif [ "$found" -ne 0 ]; then
+  echo "blkid failed with $found on $DEV" >&2
+  exit 1
+fi
+
+# 3. Mount it at /data, now and on every boot. nofail: without the disk the
+# machine still boots, so Session Manager works, but the agent does not start.
+FS_UUID=$(blkid -p -s UUID -o value "$DEV")
+mkdir -p /data
+if ! grep -q "^UUID=$FS_UUID " /etc/fstab; then
+  echo "UUID=$FS_UUID /data xfs defaults,nofail 0 2" >>/etc/fstab
+fi
+mkdir -p /etc/systemd/system/ecs.service.d
+printf '[Unit]\nRequiresMountsFor=/data\n' >/etc/systemd/system/ecs.service.d/data.conf
+systemctl daemon-reload
+if ! mountpoint -q /data; then mount /data; fi
+mountpoint -q /data
+mkdir -p /data/postgres /data/kafka
+
+# 4. 2 GB of swap on the root disk: the host has only 2 GB of memory.
+if ! grep -q '^/swapfile ' /proc/swaps; then
+  install -m 600 /dev/null /swapfile
+  dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+  mkswap /swapfile
+  swapon /swapfile
+fi
+if ! grep -q '^/swapfile ' /etc/fstab; then
+  echo '/swapfile none swap sw 0 0' >>/etc/fstab
+fi
+
+# 5. Join the cluster. --no-block because ecs.service waits for this script to
+# end: a start that waited for it would hang both.
+echo "ECS_CLUSTER=$CLUSTER" >/etc/ecs/ecs.config
+systemctl unmask ecs.service
+systemctl enable ecs.service
+systemctl start --no-block ecs.service
