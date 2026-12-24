@@ -77,13 +77,16 @@ Commands, after the test_no_tilt_bias.py line:
 - "Ratings never move, A in band 1 within 3 standard errors of zero" is asserted by the report, which runs by hand, not by the suite.
 - no_tilt_sim.py's quick requeue is left out: every gap inside a session is 60 s. It changes gap bands and H2, not streak bands.
 - As in no_tilt_sim.py, each game is one row, the player's own, with the whole game's length on its clock. `Build`'s comment asks for both rows.
+- origin/main moved during the session and was merged into the branch. The merge commit was made just before its `make check`, which then passed on the same code, before the push.
 
 ### Checks
 - `make check` at 1d33d11's code: exit 0; lint pass; Go tests pass with -race (some packages cached); ruff pass; pytest 110 passed, 8 skipped. holdout-test.sh skips its gate and chain parts here (no jq).
-- Test functions (`git grep -h '^func Test'`, TestMain left out): 229 here, 226 on origin/main.
+- Test functions (`git grep -h '^func Test'`, TestMain left out): 232 here, 229 on origin/main after the merge below.
 - `go test -race -count=1 -run TestProfileFlatters -v ./internal/tilt`, twice: passed, 1.58 s and 1.74 s, both printed +0.0169, se 0.0039, 400 players.
 - The report command, twice: 32.28 s and 20.62 s wall, the 84 result lines identical.
 - A temporary test, not committed, on the same players: with ratings that never move, 3+ pooled over all games is -0.0005, while the mean of each player's own mean is +0.0057.
+
+- After merging origin/main (PR #42, go.mod now 1.27.5): `make check` exit 0, pytest 110 passed, 8 skipped; the report's 84 result lines are identical to those at 1d33d11; `TestProfileFlattersGamesAfterLosses` passed with -race in 3.23 s.
 
 ### Not verified
 - Nothing was compared with real games. The page, profile.go and the database did not change.
