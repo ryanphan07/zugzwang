@@ -1,7 +1,7 @@
 # The live host (D7): one EC2 machine in the ECS cluster zz for Kafka, Postgres,
 # monitoring and the Go services. Everything here is behind live_host_enabled,
-# which is off, so this file creates nothing until it is switched on. The task
-# definitions come later.
+# which is off, so this file creates nothing until it is switched on. What runs
+# on the machine is in live_services.tf.
 #
 # Costs while on (docs/budget.md): the instance, two gp3 volumes, one public
 # IPv4 address and logs. The switch stays off until those rows are there.
@@ -74,8 +74,8 @@ resource "aws_iam_role" "live_host" {
   permissions_boundary = local.boundary_arn
 }
 
-# What the machine needs, not what the services need: those get their own task
-# roles. The sources of both action lists are in infra/bootstrap/roles.tf.
+# What the machine needs, not what the services need: ECS starts those with
+# zz-live-exec (live_services.tf). The sources of both action lists are in infra/bootstrap/roles.tf.
 data "aws_iam_policy_document" "live_host" {
   count = var.live_host_enabled ? 1 : 0
 
@@ -177,8 +177,11 @@ resource "aws_instance" "live" {
     cpu_credits = "standard"
   }
 
-  # IMDSv2 only. One hop: a container behind Docker's bridge cannot reach the
-  # host's credentials.
+  # IMDSv2 only. One hop keeps a container behind Docker's bridge from the
+  # host's credentials. It does not stop the live services: they are on the
+  # host's network (live_services.tf), so a program taken over in one of them
+  # could use the role above: pull zz images, write to /zz/live and act as this
+  # host's ECS agent, which receives the credentials of zz-live-exec.
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
