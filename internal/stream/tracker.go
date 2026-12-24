@@ -87,7 +87,8 @@ func (t *Tracker) Counts() Counts {
 
 // Run consumes until ctx ends, then finishes the batches in progress, commits
 // them and leaves the group, and returns nil. A database error or a broken topic
-// ends it early: a new Run resumes exactly where the last commit was.
+// ends it early: a new Tracker resumes exactly where the last commit was, which
+// is how Supervisor rides out an outage.
 func (t *Tracker) Run(ctx context.Context) error {
 	if err := EnsureTopic(ctx, t.opts.Brokers, t.opts.Topic); err != nil {
 		if ctx.Err() != nil { // told to stop before there was anything to finish
