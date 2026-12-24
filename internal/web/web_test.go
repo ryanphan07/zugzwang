@@ -68,7 +68,7 @@ type world struct {
 	noRevoke  bool
 }
 
-func newWorld(t *testing.T, owner string) *world {
+func newWorld(t *testing.T, owner string, change ...func(*Options)) *world {
 	t.Helper()
 	w := &world{t: t, sites: importertest.New(t), logs: &logBuffer{}}
 	w.sites.Override = w.lichess
@@ -103,10 +103,14 @@ func newWorld(t *testing.T, owner string) *world {
 		}
 		slog.SetDefault(old)
 	})
-	handler, err = New(Options{
+	site := Options{
 		Store: db, Importer: im, Sealer: sealer, BaseURL: srv.URL, Lichess: auth.NewLichess(w.sites.URL, srv.URL, client),
 		Cookies: &auth.Cookies{Sealer: sealer, Now: time.Now}, IsOwner: opts.IsOwner, OwnerChessCom: me,
-	})
+	}
+	for _, f := range change {
+		f(&site)
+	}
+	handler, err = New(site)
 	if err != nil {
 		t.Fatal(err)
 	}

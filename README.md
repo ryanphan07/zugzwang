@@ -92,8 +92,8 @@ make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per day vs Lich
 Sign-in with Lichess, history import and personal profiles run locally against Postgres in Docker; the site is not deployed. Set `ZZ_CONTACT_EMAIL` and `ZZ_PLAYER_SALT` in `.env` as above, add a token key, and start it:
 ```
 echo "ZZ_TOKEN_KEY=$(openssl rand -base64 32)" >> .env
-make serve         # starts Postgres, then the site
-docker compose down        # stops Postgres; add -v to delete its data
+make serve         # starts Postgres and Kafka, then the site
+docker compose down        # stops both; add -v to delete its data
 ```
 Open the [local address](http://localhost:8080) once the site is up.
 
@@ -103,6 +103,8 @@ Open the [local address](http://localhost:8080) once the site is up.
 | `ZZ_DATABASE_URL` | the Postgres in `compose.yaml` | where accounts, games and profiles live |
 | `ZZ_BASE_URL` | the local address in [.env.example](.env.example) | the address you open; the OAuth redirect is under it |
 | `ZZ_LISTEN` | the local port in [.env.example](.env.example) | the address the server binds |
+
+`GET /healthz` answers `ok` while the database does, and 503 when it does not.
 
 Only you can see your profile, and "Sign out and delete my data" removes every row and revokes the token. The profile of the account in `ZZ_LICHESS_USER` also shows the Chess.com account in `ZZ_CHESSCOM_USER`; no other profile shows Chess.com games. The session rules are the research job's, ported to Go and checked against it game by game (see [the decisions log](docs/decisions.md)).
 
@@ -115,11 +117,10 @@ bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess 
 `ZZ_KAFKA_BROKERS` names the brokers (the default, in [.env.example](.env.example), is the Kafka in [compose.yaml](compose.yaml)). A batch's points, player states and next Kafka offset commit in one Postgres transaction, so a tracker killed at any point resumes with no game lost or scored twice; a test kills it with SIGKILL and compares every row with an uninterrupted run.
 
 ### Follow live Lichess games
-`zugzwang follow` feeds the topic from Lichess: for each signed-in player with following turned on, it keeps their event stream open, fetches each rated game once when it ends (never while it is in progress) and sends it to the tracker. After a lost connection it exports the games it missed. It needs the same `.env` variables as `make serve`, and follows at most `ZZ_FOLLOW_MAX` players (default in [.env.example](.env.example)). A signed-in player turns it on with "Follow my games" on "This session" (`/session`), which shows the session's actual score next to the score the ratings predicted:
+`make serve` also feeds the topic from Lichess: for each signed-in player with following turned on, it keeps their event stream open, fetches each rated game once when it ends (never while it is in progress) and sends it to the tracker. After a lost connection it exports the games it missed. Sign-in, imports and following share one request slot. If Kafka is away the site stays up and following resumes when Kafka is back. It follows at most `ZZ_FOLLOW_MAX` players (default in [.env.example](.env.example)), and the page tells anyone past the limit that they are waiting. A signed-in player turns it on with "Follow my games" on "This session" (`/session`), which shows the session's actual score next to the score the ratings predicted:
 ```
-make stream-up && make build
-make serve             # sign in, open "This session", press "Follow my games"
-bin/zugzwang follow    # Ctrl-C to stop; make tracker scores the games
+make serve      # sign in, open "This session", press "Follow my games"
+make tracker    # in a second terminal: scores the games
 ```
 It is tested against a fake Lichess only; it has not yet run against the real one.
 

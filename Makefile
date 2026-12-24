@@ -32,8 +32,9 @@ stream-up:
 tracker: stream-up build
 	./bin/zugzwang tracker
 
-# The site on ZZ_LISTEN (D78-D80). Reads .env; needs ZZ_TOKEN_KEY.
-serve: postgres
+# The site on ZZ_LISTEN (D78-D80), which also sends followed players' finished
+# games to Kafka (D84). Reads .env; needs ZZ_TOKEN_KEY.
+serve: stream-up
 	go run ./cmd/zugzwang serve
 
 build:

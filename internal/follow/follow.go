@@ -8,6 +8,7 @@ package follow
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -54,8 +55,50 @@ type Options struct {
 	Logger      *slog.Logger
 }
 
+// State is how a player who wants following stands right now.
+type State int
+
+const (
+	Connecting State = iota // no open stream yet, or between two
+	Connected               // the event stream is open
+	Full                    // the limit is reached; waiting for a place
+)
+
 // Follower owns the streams. Create it with New and start it with Run.
-type Follower struct{ opts Options }
+type Follower struct {
+	opts Options
+
+	mu     sync.Mutex
+	states map[string]State // Connected and Full only, so users who left take no room
+}
+
+// State reports a user's state; one the Follower does not know is Connecting.
+func (f *Follower) State(user string) State {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.states[user]
+}
+
+func (f *Follower) setState(user string, st State) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st == Connecting {
+		delete(f.states, user)
+		return
+	}
+	f.states[user] = st
+}
+
+// setWaiting makes exactly these users Full. Everyone else who was Full has a
+// place now or no longer wants one.
+func (f *Follower) setWaiting(users []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	maps.DeleteFunc(f.states, func(_ string, st State) bool { return st == Full })
+	for _, user := range users {
+		f.states[user] = Full
+	}
+}
 
 // New returns a Follower.
 func New(opts Options) *Follower {
@@ -86,7 +129,7 @@ func New(opts Options) *Follower {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Follower{opts}
+	return &Follower{opts: opts, states: map[string]State{}}
 }
 
 type running struct {
@@ -130,13 +173,13 @@ func (f *Follower) Run(ctx context.Context) error {
 				delete(players, user)
 			}
 		}
-		left := 0
+		var waiting []string
 		for _, user := range users {
 			if _, ok := players[user]; ok {
 				continue
 			}
 			if len(players) >= f.opts.Max {
-				left++
+				waiting = append(waiting, user)
 				continue
 			}
 			playerCtx, stop := context.WithCancel(ctx)
@@ -150,7 +193,8 @@ func (f *Follower) Run(ctx context.Context) error {
 				f.player(user).run(playerCtx)
 			}()
 		}
-		if left != over {
+		f.setWaiting(waiting)
+		if left := len(waiting); left != over {
 			over = left
 			f.opts.Logger.Warn("more players want following than the limit", "limit", f.opts.Max, "not_followed", left)
 		}

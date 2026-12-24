@@ -2,59 +2,65 @@ package main
 
 import (
 	"context"
-	"errors"
-	"flag"
-	"fmt"
 	"log/slog"
-	"strings"
+	"sync/atomic"
+	"time"
 
-	"github.com/ryanphan07/zugzwang/internal/auth"
 	"github.com/ryanphan07/zugzwang/internal/follow"
-	"github.com/ryanphan07/zugzwang/internal/history"
-	"github.com/ryanphan07/zugzwang/internal/sources"
 	"github.com/ryanphan07/zugzwang/internal/stream"
 )
 
-// followBaseURL is a variable only so that the command's test can point it at a
-// fake Lichess.
-var followBaseURL = history.LichessBaseURL
+// followTopic is a variable only so that a test can send games to its own topic.
+var followTopic = stream.Topic
 
-// runFollow sends followed players' finished games to the topic until it is told
-// to stop. SIGTERM ends it cleanly: the streams close, and what was not sent is
-// exported at the next start.
-func runFollow(ctx context.Context, args []string) error {
-	fs := flag.NewFlagSet("follow", flag.ContinueOnError)
-	topic := fs.String("topic", stream.Topic, "topic to write")
-	if err := fs.Parse(args); err != nil || *topic == "" || fs.NArg() > 0 {
-		return errUsage
+const (
+	minFollowWait = time.Second
+	maxFollowWait = time.Minute
+)
+
+// siteFollower runs the Lichess follower inside serve, so its requests share the
+// site's one request slot (D2). Kafka being away stops only the follower.
+type siteFollower struct {
+	brokers []string
+	opts    follow.Options // everything but the Producer, which each attempt makes
+
+	current atomic.Pointer[follow.Follower] // nil until Kafka first answers
+}
+
+// State is what the session page tells the player.
+func (s *siteFollower) State(user string) follow.State {
+	if f := s.current.Load(); f != nil {
+		return f.State(user)
 	}
-	cfg, db, err := openStream(ctx)
+	return follow.Connecting
+}
+
+// run follows players until ctx ends, and starts again after an error.
+func (s *siteFollower) run(ctx context.Context) {
+	for wait := minFollowWait; ; wait = min(2*wait, maxFollowWait) {
+		err := s.once(ctx)
+		if ctx.Err() != nil {
+			slog.Info("follower stopped")
+			return
+		}
+		slog.Warn("follower not running", "error", err, "retry_in", wait)
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
+}
+
+func (s *siteFollower) once(ctx context.Context) error {
+	producer, err := stream.NewProducer(ctx, s.brokers, followTopic)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	key, keyErr := cfg.RequireTokenKey()
-	limit, limitErr := cfg.MaxFollowed()
-	if err := errors.Join(keyErr, limitErr, cfg.RequireContactEmail()); err != nil {
-		return err
-	}
-	sealer, err := auth.NewSealer(key)
-	if err != nil {
-		return err
-	}
-	producer, err := stream.NewProducer(ctx, strings.Split(cfg.KafkaBrokers, ","), *topic)
-	if err != nil {
-		return fmt.Errorf("follow: %w", err)
-	}
-	defer producer.Close()
-	slog.Info("follow started", "topic", *topic, "limit", limit)
-	err = follow.New(follow.Options{
-		Store: db, Client: sources.New(cfg.ContactEmail), Producer: producer, Sealer: sealer,
-		Salt: cfg.PlayerSalt, Max: limit, BaseURL: followBaseURL,
-	}).Run(ctx)
-	if err != nil {
-		return fmt.Errorf("follow: %w", err)
-	}
-	slog.Info("follow stopped")
-	return nil
+	defer producer.Close() // after Run, which waits for every player
+	opts := s.opts
+	opts.Producer = producer
+	f := follow.New(opts)
+	s.current.Store(f)
+	slog.Info("follower started", "limit", opts.Max)
+	return f.Run(ctx)
 }

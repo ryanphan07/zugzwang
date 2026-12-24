@@ -117,6 +117,8 @@ func (p *player) connect(ctx context.Context) error {
 		return fmt.Errorf("open event stream: status %d", resp.StatusCode)
 	}
 	p.log.Info("following")
+	p.f.setState(p.user, Connected)
+	defer p.f.setState(p.user, Connecting)
 
 	events := make(chan string, eventBuffer)
 	var readErr error // written before events is closed, read after
