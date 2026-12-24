@@ -11,7 +11,6 @@
 {{if not $.Data.Active}}<form method="post" action="/import"><input type="hidden" name="site" value="{{.Site}}"><button type="submit">Re-import</button></form>{{end}}
 {{range .Speeds}}
 <h3>{{.Name}} <span class="quiet">{{.Games}} games</span></h3>
-{{if .PersonalOnly}}<p class="quiet">personal only; cohort curves arrive after the holdout confirmation</p>{{end}}
 {{range .Tables}}
 <div class="scroll"><table>
 <thead><tr><th scope="col">{{.Heading}}</th><th scope="col" class="num">Games</th><th scope="col" class="num">Against expected</th><th scope="col" class="num">95% interval</th><th scope="col">Based on</th></tr></thead>
@@ -19,6 +18,7 @@
 {{range .Rows}}<tr><th scope="row">{{.Label}}</th><td class="num">{{.Games}}</td><td class="num">{{.Value}}</td><td class="num">{{.Interval}}</td><td>{{if .Personal}}personal only{{else}}you and your cohort{{end}}</td></tr>
 {{end}}</tbody>
 </table></div>
+{{with .Note}}<p class="quiet">These numbers can hide a real drop, partly because your rating falls during a losing run, so the next games look better than they are. In our simulation of invented players, a real drop of {{.Drop}} points per 100 games showed as only {{.ShownDrop}} after three or more losses in a row, and players with no drop at all showed {{.ShownNoDrop}} points per 100 games above expected.</p>{{end}}
 {{end}}
 {{if .Overlap}}<p class="quiet">{{.Overlap}} games that overlapped another of your games are left out of the second table.</p>{{end}}
 {{end}}

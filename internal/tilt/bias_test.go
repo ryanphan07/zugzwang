@@ -12,6 +12,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"sync"
@@ -268,6 +270,49 @@ func TestProfileFlattersGamesAfterLosses(t *testing.T) {
 	t.Logf("simulation, not data: no tilt, A after 3+ losses %+.4f, se %.4f, players %d", a.mean, a.se, a.players)
 	if !(a.mean > 3*a.se) {
 		t.Errorf("A after 3+ losses = %+.4f, se %.4f: not above 3 standard errors", a.mean, a.se)
+	}
+}
+
+// The page's numbers are the recorded ones. Running the two worlds again takes
+// more than 30 s under -race, so this reads the METRICS rows of
+// TestProfileBiasReport, which are in docs/pending until they are folded into
+// METRICS.md. A change to the simulator shows only after new rows are added.
+func TestProfileNoteMatchesRecordedSimulation(t *testing.T) {
+	paths, err := filepath.Glob("../../docs/pending/*.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docs []byte
+	// METRICS.md last: its rows are the newer ones.
+	for _, path := range append(paths, "../../METRICS.md") {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs = append(docs, b...)
+	}
+	for _, tc := range []struct {
+		world, page string
+		sign        float64
+	}{
+		{"true drop of 0.05 after any loss", SimShownDrop, -1},
+		{"no tilt", SimShownNoDrop, 1},
+	} {
+		row := regexp.MustCompile(`(?m)^\| Simulation, not data: profile bias: ` + regexp.QuoteMeta(tc.world) + `: band 3\+ \| A ([+-][0-9.]+) `)
+		rows := row.FindAllSubmatch(docs, -1)
+		if len(rows) == 0 {
+			t.Fatalf("%s: no recorded row", tc.world)
+		}
+		v, err := strconv.ParseFloat(string(rows[len(rows)-1][1]), 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%.1f", tc.sign*v*100); got != tc.page {
+			t.Errorf("%s: the page says %s, the recorded simulation %s", tc.world, tc.page, got)
+		}
+	}
+	if drop := fmt.Sprintf("%.0f", simWorlds()[5].drop*100); drop != SimDrop {
+		t.Errorf("the page says a drop of %s, the simulation used %s", SimDrop, drop)
 	}
 }
 
