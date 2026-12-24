@@ -4,7 +4,7 @@
 # Terraform's image_config runs `zugzwang lambda` in place of the default
 # command. Lambda runs it as its own least-privileged user, so every file
 # here is world-readable and the binaries world-executable.
-FROM golang:1.24-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

@@ -1,6 +1,6 @@
 # The load test's image: the site and the seeder, built like the root Dockerfile.
 # The build context is the repository root, so the root .dockerignore applies.
-FROM golang:1.24-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
