@@ -67,7 +67,8 @@ func runTracker(ctx context.Context, args []string) error {
 	sessionTimeout := fs.Duration("session-timeout", 0, "how long the group waits for a tracker that died; 0 means the default")
 	port := fs.Int("metrics-port", 0, "serve /metrics and /debug/pprof on 127.0.0.1 at this port; 0 means off")
 	report := fs.String("report", "", "write what was measured to this JSON file when told to stop")
-	if err := fs.Parse(args); err != nil || *group == "" || *topic == "" || *batch < 0 || *sessionTimeout < 0 || !validPort(*port) || fs.NArg() > 0 {
+	warmup := fs.Duration("warmup", 0, "leave messages produced in this time, from the first one, out of the lag figures")
+	if err := fs.Parse(args); err != nil || *group == "" || *topic == "" || *batch < 0 || *sessionTimeout < 0 || *warmup < 0 || !validPort(*port) || fs.NArg() > 0 {
 		return errUsage
 	}
 	cfg, db, err := openStream(ctx)
@@ -80,6 +81,7 @@ func runTracker(ctx context.Context, args []string) error {
 	var metrics *stream.Metrics
 	if *port != 0 || *report != "" {
 		metrics = stream.NewMetrics()
+		metrics.SkipWarmup(*warmup)
 	}
 	if *report != "" {
 		metrics.KeepSeries()

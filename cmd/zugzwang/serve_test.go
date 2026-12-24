@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -32,13 +34,18 @@ type site struct {
 
 func startSite(t *testing.T, dbURL string, env ...string) *site {
 	t.Helper()
+	return startSiteWith(t, dbURL, []string{"serve"}, env...)
+}
+
+func startSiteWith(t *testing.T, dbURL string, args []string, env ...string) *site {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0") // a port that is free now
 	if err != nil {
 		t.Fatal(err)
 	}
 	addr := ln.Addr().String()
 	ln.Close()
-	cmd, out := zugzwang(t, dbURL, "serve")
+	cmd, out := zugzwang(t, dbURL, args...)
 	cmd.Env = append(cmd.Env, "ZZ_LISTEN="+addr, "ZZ_CONTACT_EMAIL=dev@zugzwang.test",
 		"ZZ_TOKEN_KEY="+base64.StdEncoding.EncodeToString(serveKey))
 	cmd.Env = append(cmd.Env, env...) // the last value of a variable wins
@@ -168,5 +175,38 @@ func TestServeWithoutKafka(t *testing.T) {
 	}
 	if out := site.stop(); !strings.Contains(out, "follower not running") {
 		t.Errorf("the output does not say that the follower waits:\n%s", out)
+	}
+}
+
+// The profiler is on 127.0.0.1 at its own port, and never on the site.
+func TestServePprofIsApart(t *testing.T) {
+	t.Parallel()
+	_, db := storetest.New(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0") // a port that is free now
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	site := startSiteWith(t, db.Config().ConnString(), []string{"serve", "-pprof-port", port}, "ZZ_KAFKA_BROKERS=127.0.0.1:1")
+	if status, _ := site.get("/debug/pprof/cmdline"); status != http.StatusNotFound {
+		t.Errorf("the site answers %d to /debug/pprof/cmdline", status)
+	}
+	res, err := http.Get("http://127.0.0.1:" + port + "/debug/pprof/cmdline")
+	if err != nil {
+		site.fail(err.Error())
+	}
+	defer res.Body.Close()
+	if body, err := io.ReadAll(res.Body); err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), "serve") {
+		t.Errorf("profiler: %d %v", res.StatusCode, err)
+	}
+	site.stop()
+}
+
+func TestServeRefusesBadFlags(t *testing.T) {
+	for _, args := range [][]string{{"-pprof-port", "70000"}, {"-pprof-port", "-1"}, {"extra"}, {"-nope"}} {
+		if err := run(context.Background(), append([]string{"serve"}, args...)); !errors.Is(err, errUsage) {
+			t.Errorf("serve %v: %v", args, err)
+		}
 	}
 }

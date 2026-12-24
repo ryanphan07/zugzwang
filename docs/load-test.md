@@ -95,7 +95,8 @@ the branch `z3-s03f-live-services` (not yet on main on 2026-12-24).
 
 ## Running it again, after a fix
 
-Locally, with Docker, Go and at least 4 CPUs, in about 40 minutes:
+Locally, with Docker, Go and at least 3 CPUs (the target runs alone take 18
+minutes):
 
 ```
 bash loadtest/both/run.sh

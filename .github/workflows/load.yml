@@ -1,0 +1,44 @@
+# The combined load test (docs/load-test.md) on a standard GitHub runner: by
+# hand, or on a pull request that changes the load test. A missed target is a
+# result, so the job passes; it fails only if it could not measure. No secrets.
+name: load
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - loadtest/**
+      - .github/workflows/load.yml
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: shellcheck loadtest/both/*.sh loadtest/site/run.sh
+      - name: Run the load test
+        env:
+          # The branch's commit, not the merge commit a pull request checks out.
+          LOAD_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash loadtest/both/run.sh
+      - name: Show the summary
+        if: always()
+        run: |
+          for summary in data/loadboth/*/summary.md; do
+            [[ -f $summary ]] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"
+          done
+          true
+      - name: Keep the results and the profiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-results
+          path: data/loadboth/
+          if-no-files-found: warn

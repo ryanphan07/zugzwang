@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,6 +129,7 @@ func Run(ctx context.Context, opts Options) (rep Report, err error) {
 		return rep, err
 	}
 
+	slog.Info("producing") // loadtest/both/run.sh starts the page load on this
 	if rep.Produced, err = produce(ctx, producer, opts, tracker.exited); err != nil {
 		return rep, err
 	}
