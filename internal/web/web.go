@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ryanphan07/zugzwang/internal/auth"
@@ -47,12 +48,16 @@ type Options struct {
 	OwnerChessCom string
 	// FollowState is how a followed player stands; nil means the page says nothing.
 	FollowState func(user string) follow.State
-	Now         func() time.Time // nil means time.Now
+	// BehindCloudFront says that only CloudFront can reach this server, so its
+	// request headers can be believed.
+	BehindCloudFront bool
+	Now              func() time.Time // nil means time.Now
 }
 
 type site struct {
 	Options
-	pages map[string]*template.Template
+	pages   map[string]*template.Template
+	signIns limiter
 }
 
 // New returns the site's handler.
@@ -74,16 +79,22 @@ func New(o Options) (http.Handler, error) {
 	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /session", s.session)
-	mux.HandleFunc("GET /auth/login", s.login)
-	mux.HandleFunc("GET "+auth.CallbackPath, s.callback)
+	mux.HandleFunc("GET /auth/login", s.limited(s.login))
+	mux.HandleFunc("GET "+auth.CallbackPath, s.limited(s.callback))
 	mux.HandleFunc("POST /import", s.reimport)
 	mux.HandleFunc("POST /following", s.follow)
 	mux.HandleFunc("POST /account/delete", s.deleteAccount)
-	mux.Handle("GET /static/", http.FileServerFS(files))
+	static := http.FileServerFS(files)
+	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
+		// CloudFront and browsers may keep it. Short, because the address of the
+		// stylesheet stays the same after a deploy.
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		static.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		s.message(w, http.StatusNotFound, "Page not found", "There is nothing at this address.")
 	})
-	return logged(secured(mux)), nil
+	return logged(s.secured(s.modernTLS(mux))), nil
 }
 
 // page is what every template gets; the layout reads the first three.
@@ -357,12 +368,31 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 
 // secured sets the headers every response carries. The policy allows this site's
 // own stylesheet and forms and nothing else: no scripts at all.
-func secured(next http.Handler) http.Handler {
+func (s *site) secured(next http.Handler) http.Handler {
+	https := strings.HasPrefix(s.BaseURL, "https://")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin") // the callback URL holds the code
+		if https {
+			h.Set("Strict-Transport-Security", "max-age=31536000") // a year of https only
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// modernTLS refuses visitors whose connection to CloudFront is older than TLS
+// 1.2. On its free address CloudFront accepts TLS 1.0 and has no setting for it.
+func (s *site) modernTLS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.BehindCloudFront {
+			switch version, _, _ := strings.Cut(r.Header.Get("CloudFront-Viewer-TLS"), ":"); version {
+			case "SSLv3", "TLSv1", "TLSv1.1":
+				s.message(w, http.StatusForbidden, "Browser too old", "This browser's connection is not secure enough for Zugzwang. Please use a newer one.")
+				return
+			}
+		}
 		next.ServeHTTP(w, r)
 	})
 }

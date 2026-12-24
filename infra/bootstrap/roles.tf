@@ -87,6 +87,10 @@ resource "aws_iam_role" "apply" {
 
 # Every AWS service except IAM, Organizations and account settings. Later Z2
 # and Z3 sessions add Glue, Lambda, ECS and EC2 without a new bootstrap run.
+# It also covers CloudFront and VPC origins (with the service-linked role AWS
+# makes for them), certificates, the zz-backup-* bucket, and zz-* SNS topics,
+# alarms and schedules, so none of those has a statement below. The policy:
+# https://docs.aws.amazon.com/aws-managed-policy/latest/reference/PowerUserAccess.html
 resource "aws_iam_role_policy_attachment" "apply_power_user" {
   role       = aws_iam_role.apply.name
   policy_arn = "arn:${local.partition}:iam::aws:policy/PowerUserAccess"
@@ -141,7 +145,9 @@ data "aws_iam_policy_document" "apply_iam" {
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
-      values   = ["glue.amazonaws.com", "lambda.amazonaws.com", "ecs-tasks.amazonaws.com", "ec2.amazonaws.com"]
+      # scheduler: a zz-* EventBridge schedule runs as a role under /zz/, for
+      # example the one that starts the database backup.
+      values = ["glue.amazonaws.com", "lambda.amazonaws.com", "ecs-tasks.amazonaws.com", "ec2.amazonaws.com", "scheduler.amazonaws.com"]
     }
   }
 
@@ -186,7 +192,8 @@ resource "aws_iam_role_policy" "apply_iam" {
 # ---- Workload permissions boundary --------------------------------------------
 
 # The most any role created by CI (Glue job, Lambda, ECS tasks, EC2 host) can ever do,
-# whatever policy CI attaches to it: data-plane services only, never IAM.
+# whatever policy CI attaches to it: data-plane services, and of IAM only
+# handing a /zz/ role, which carries this boundary too, to an ECS task.
 data "aws_iam_policy_document" "workload_boundary" {
   statement {
     sid = "WorkloadServices"
@@ -251,6 +258,38 @@ data "aws_iam_policy_document" "workload_boundary" {
       "ssmmessages:OpenDataChannel",
     ]
     resources = ["*"]
+  }
+
+  # A schedule's role starts the backup task: only zz-* tasks, only in cluster zz.
+  statement {
+    sid       = "ScheduleStartsTasks"
+    actions   = ["ecs:RunTask"]
+    resources = ["arn:${local.partition}:ecs:${var.region}:${local.account_id}:task-definition/zz-*:*"]
+    condition {
+      test     = "ArnEquals"
+      variable = "ecs:cluster"
+      values   = ["arn:${local.partition}:ecs:${var.region}:${local.account_id}:cluster/zz"]
+    }
+  }
+
+  # ecs:RunTask needs this for the roles named in the task definition.
+  statement {
+    sid       = "SchedulePassesTaskRoles"
+    actions   = ["iam:PassRole"]
+    resources = [local.workload_iam]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+
+  # A backup or a program on the live host reports a failure to the topic that
+  # emails Ryan. Alarms need nothing here: they publish as CloudWatch.
+  statement {
+    sid       = "PublishAlerts"
+    actions   = ["sns:Publish"]
+    resources = ["arn:${local.partition}:sns:${var.region}:${local.account_id}:zz-*"]
   }
 
   statement {

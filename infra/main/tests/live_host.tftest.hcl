@@ -42,8 +42,8 @@ run "off_by_default" {
     error_message = "No host role, policy or instance profile while the switch is off."
   }
   assert {
-    condition     = length(aws_security_group.live) == 0
-    error_message = "No security group while the switch is off."
+    condition     = length(aws_security_group.live) == 0 && length(aws_vpc_security_group_egress_rule.live_https) == 0 && length(aws_vpc_security_group_rules_exclusive.live) == 0
+    error_message = "No security group and no rule while the switch is off."
   }
   assert {
     condition     = length(aws_cloudwatch_log_group.live) == 0
@@ -79,12 +79,9 @@ run "on" {
     error_message = "The root volume must be encrypted gp3."
   }
 
+  # The one rule in is tested in live_public.tftest.hcl.
   assert {
-    condition     = length(aws_security_group.live[0].ingress) == 0
-    error_message = "The security group must have no ingress rule."
-  }
-  assert {
-    condition     = [for r in aws_security_group.live[0].egress : [r.protocol, r.from_port, r.to_port]] == [["tcp", 443, 443]]
+    condition     = [for r in aws_vpc_security_group_egress_rule.live_https : [r.ip_protocol, tostring(r.from_port), tostring(r.to_port)]] == [["tcp", "443", "443"]]
     error_message = "The only egress rule is TCP 443."
   }
 

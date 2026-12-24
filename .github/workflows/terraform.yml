@@ -92,8 +92,7 @@ jobs:
       - run: terraform init -backend=false -lockfile=readonly
       - run: terraform validate
       # Mocked providers, plan only: no credentials and nothing created.
-      - if: matrix.root == 'main'
-        run: terraform test
+      - run: terraform test
 
   plan:
     if: github.event_name == 'pull_request'

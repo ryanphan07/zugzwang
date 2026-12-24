@@ -32,7 +32,8 @@ func runServe(ctx context.Context) (err error) {
 	}
 	key, keyErr := cfg.RequireTokenKey()
 	limit, limitErr := cfg.MaxFollowed()
-	if err := errors.Join(keyErr, limitErr, cfg.RequireContactEmail(), cfg.RequirePlayerSalt(), cfg.RequireBaseURL()); err != nil {
+	cloudFront, cloudFrontErr := cfg.BehindCloudFront()
+	if err := errors.Join(keyErr, limitErr, cloudFrontErr, cfg.RequireContactEmail(), cfg.RequirePlayerSalt(), cfg.RequireBaseURL()); err != nil {
 		return err
 	}
 	sealer, err := auth.NewSealer(key)
@@ -84,7 +85,7 @@ func runServe(ctx context.Context) (err error) {
 		Lichess: auth.NewLichess(lichessBaseURL, cfg.BaseURL, client),
 		Cookies: &auth.Cookies{Sealer: sealer, Secure: strings.HasPrefix(cfg.BaseURL, "https://"), Now: time.Now},
 		IsOwner: opts.IsOwner, OwnerChessCom: cfg.ChessComUser,
-		FollowState: follower.State,
+		FollowState: follower.State, BehindCloudFront: cloudFront,
 	})
 	if err != nil {
 		return err

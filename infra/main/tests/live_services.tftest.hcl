@@ -22,6 +22,12 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/zz/mock" }
   }
+  mock_resource "aws_instance" {
+    defaults = { arn = "arn:aws:ec2:us-east-2:123456789012:instance/i-0mock", private_ip = "10.40.0.10" }
+  }
+  mock_resource "aws_cloudfront_distribution" {
+    defaults = { domain_name = "d111111abcdef8.cloudfront.net" }
+  }
   mock_resource "aws_ecs_cluster" {
     defaults = { arn = "arn:aws:ecs:us-east-2:123456789012:cluster/zz" }
   }
@@ -154,7 +160,7 @@ run "on" {
     error_message = "Every image is pinned: ours by commit, the others by digest."
   }
 
-  # ---- 127.0.0.1 only
+  # ---- 127.0.0.1 only, except the site
 
   assert {
     condition     = strcontains(jsondecode(aws_ecs_task_definition.live["postgres"].container_definitions)[0].command[0], "-c listen_addresses=127.0.0.1")
@@ -175,8 +181,12 @@ run "on" {
   assert {
     condition = one([
       for e in jsondecode(aws_ecs_task_definition.live["site"].container_definitions)[0].environment : e.value if e.name == "ZZ_LISTEN"
-    ]) == "127.0.0.1:8080"
-    error_message = "The site must listen on 127.0.0.1 only."
+    ]) == "10.40.0.10:8080"
+    error_message = "The site must listen on the host's private address, where CloudFront reaches it."
+  }
+  assert {
+    condition     = contains(jsondecode(aws_ecs_task_definition.live["tracker"].container_definitions)[0].command, "-metrics-port")
+    error_message = "The tracker's metrics take a port only; the program binds it to 127.0.0.1 (D94)."
   }
 
   # ---- Data and secrets
