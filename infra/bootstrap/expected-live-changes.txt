@@ -1,0 +1,6 @@
+# Every change `terraform plan` may show in this root before the live host is
+# switched on: resource address and action, one per line. scripts/live-prepare.sh
+# stops on any line that is not here. Fewer lines are fine: that part is already
+# applied. See README.md, "Before the live host".
+aws_iam_policy.workload_boundary update
+aws_iam_role_policy.apply_iam update
