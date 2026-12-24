@@ -1,0 +1,326 @@
+# Unit tests of rules.yml for promtool (monitoring/check.sh). For every alarm, a
+# case where it fires and one close to it where it does not.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 15s
+
+tests:
+  # a tracker gone for over 2 minutes fires TrackerDown
+  - name: 'a tracker gone for over 2 minutes fires TrackerDown'
+    interval: 15s
+    input_series:
+      - series: 'up{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x8 0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: TrackerDown
+        exp_alerts:
+          - exp_labels:
+              instance: '127.0.0.1:9101'
+              job: 'tracker'
+            exp_annotations:
+              summary: 'Prometheus cannot reach the tracker.'
+              first_look: 'See whether the tracker process is running, and read the last lines of its log.'
+
+  # a tracker gone for under 2 minutes does not
+  - name: 'a tracker gone for under 2 minutes does not'
+    interval: 15s
+    input_series:
+      - series: 'up{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x8 0x6 1x20'
+    alert_rule_test:
+      - eval_time: 3m30s
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TrackerDown
+        exp_alerts: []
+
+  # an outage with the lag frozen at 0 fires TrackerLagUnknown
+  - name: 'an outage with the lag frozen at 0 fires TrackerLagUnknown'
+    interval: 15s
+    input_series:
+      - series: 'up{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x40'
+      - series: 'zugzwang_tracker_consumer_lag_messages{job="tracker", instance="127.0.0.1:9101"}'
+        values: '0x40'
+      - series: 'zugzwang_tracker_events_total{job="tracker", instance="127.0.0.1:9101"}'
+        values: '50x40'
+      - series: 'zugzwang_tracker_consumer_lag_age_seconds{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x8 15+15x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TrackerLagUnknown
+        exp_alerts:
+          - exp_labels:
+              instance: '127.0.0.1:9101'
+              job: 'tracker'
+            exp_annotations:
+              summary: 'The tracker has not been able to measure its consumer lag for over a minute.'
+              first_look: 'Look in the tracker''s log for "consumer lag sample missed", then see whether Postgres and Kafka answer.'
+      - eval_time: 6m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TrackerStuck
+        exp_alerts: []
+
+  # a short outage does not fire TrackerLagUnknown
+  - name: 'a short outage does not fire TrackerLagUnknown'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_tracker_consumer_lag_age_seconds{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x8 15+15x8 1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 4m30s
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+
+  # waiting messages and nothing applied fires TrackerStuck
+  - name: 'waiting messages and nothing applied fires TrackerStuck'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_tracker_consumer_lag_messages{job="tracker", instance="127.0.0.1:9101"}'
+        values: '3x80'
+      - series: 'zugzwang_tracker_events_total{job="tracker", instance="127.0.0.1:9101"}'
+        values: '50x80'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TrackerStuck
+        exp_alerts:
+          - exp_labels:
+              instance: '127.0.0.1:9101'
+              job: 'tracker'
+            exp_annotations:
+              summary: 'Messages are waiting and the tracker has applied none for 10 minutes.'
+              first_look: 'Look in the tracker''s log for "tracker interrupted", which names the error it is retrying.'
+      - eval_time: 20m
+        alertname: TrackerStuck
+        exp_alerts:
+          - exp_labels:
+              instance: '127.0.0.1:9101'
+              job: 'tracker'
+            exp_annotations:
+              summary: 'Messages are waiting and the tracker has applied none for 10 minutes.'
+              first_look: 'Look in the tracker''s log for "tracker interrupted", which names the error it is retrying.'
+
+  # a slow tracker that still applies events is not stuck
+  - name: 'a slow tracker that still applies events is not stuck'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_tracker_consumer_lag_messages{job="tracker", instance="127.0.0.1:9101"}'
+        values: '3x120'
+      - series: 'zugzwang_tracker_events_total{job="tracker", instance="127.0.0.1:9101"}'
+        values: '50x31 51x31 52x31 53x23'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: TrackerStuck
+        exp_alerts: []
+
+  # one rejected message fires TrackerRejects
+  - name: 'one rejected message fires TrackerRejects'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_tracker_outcomes_total{outcome="rejected", job="tracker", instance="127.0.0.1:9101"}'
+        values: '0x20 1x300'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TrackerRejects
+        exp_alerts:
+          - exp_labels:
+              instance: '127.0.0.1:9101'
+              job: 'tracker'
+              outcome: 'rejected'
+            exp_annotations:
+              summary: 'The tracker rejected a message in the last hour.'
+              first_look: 'Read the reason and time of the newest rows of the stream_rejects table in Postgres.'
+      - eval_time: 60m
+        alertname: TrackerRejects
+        exp_alerts:
+          - exp_labels:
+              instance: '127.0.0.1:9101'
+              job: 'tracker'
+              outcome: 'rejected'
+            exp_annotations:
+              summary: 'The tracker rejected a message in the last hour.'
+              first_look: 'Read the reason and time of the newest rows of the stream_rejects table in Postgres.'
+      - eval_time: 70m
+        alertname: TrackerRejects
+        exp_alerts: []
+
+  # other outcomes do not fire TrackerRejects
+  - name: 'other outcomes do not fire TrackerRejects'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_tracker_outcomes_total{outcome="late", job="tracker", instance="127.0.0.1:9101"}'
+        values: '0+1x300'
+      - series: 'zugzwang_tracker_outcomes_total{outcome="rejected", job="tracker", instance="127.0.0.1:9101"}'
+        values: '0x300'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: TrackerRejects
+        exp_alerts: []
+
+  # a quiet night with no messages fires nothing
+  - name: 'a quiet night with no messages fires nothing'
+    interval: 15s
+    input_series:
+      - series: 'up{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x2000'
+      - series: 'zugzwang_tracker_consumer_lag_messages{job="tracker", instance="127.0.0.1:9101"}'
+        values: '0x2000'
+      - series: 'zugzwang_tracker_events_total{job="tracker", instance="127.0.0.1:9101"}'
+        values: '0x2000'
+      - series: 'zugzwang_tracker_consumer_lag_age_seconds{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x2000'
+      - series: 'zugzwang_tracker_outcomes_total{outcome="rejected", job="tracker", instance="127.0.0.1:9101"}'
+        values: '0x2000'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 1h
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: TrackerRejects
+        exp_alerts: []
+
+  # a restart that resets the counters fires nothing
+  # Checked during the restart and while the reset is inside the rules' ranges
+  # (10m and 1h); the series end at 81m.
+  - name: 'a restart that resets the counters fires nothing'
+    interval: 15s
+    input_series:
+      - series: 'up{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x119 0x3 1x200'
+      - series: 'zugzwang_tracker_consumer_lag_messages{job="tracker", instance="127.0.0.1:9101"}'
+        values: '0x119 _x3 0x200'
+      - series: 'zugzwang_tracker_consumer_lag_age_seconds{job="tracker", instance="127.0.0.1:9101"}'
+        values: '1x119 _x3 1x200'
+      - series: 'zugzwang_tracker_events_total{job="tracker", instance="127.0.0.1:9101"}'
+        values: '500x119 _x3 0x200'
+      - series: 'zugzwang_tracker_outcomes_total{outcome="rejected", job="tracker", instance="127.0.0.1:9101"}'
+        values: '2x119 _x3 0x200'
+    alert_rule_test:
+      - eval_time: 30m45s
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 30m45s
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 30m45s
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 30m45s
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TrackerRejects
+        exp_alerts: []

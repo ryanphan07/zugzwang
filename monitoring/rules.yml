@@ -1,0 +1,32 @@
+# Alarms for the session tracker (internal/stream/metrics.go), tested by
+# rules_test.yml. Nothing sends them anywhere yet.
+groups:
+  - name: tracker
+    rules:
+      - alert: TrackerDown
+        expr: up{job="tracker"} == 0
+        for: 2m
+        annotations:
+          summary: Prometheus cannot reach the tracker.
+          first_look: See whether the tracker process is running, and read the last lines of its log.
+
+      # An outage of the database or the broker: the lag on the page is old.
+      - alert: TrackerLagUnknown
+        expr: zugzwang_tracker_consumer_lag_age_seconds > 60
+        for: 2m
+        annotations:
+          summary: The tracker has not been able to measure its consumer lag for over a minute.
+          first_look: Look in the tracker's log for "consumer lag sample missed", then see whether Postgres and Kafka answer.
+
+      - alert: TrackerStuck
+        expr: zugzwang_tracker_consumer_lag_messages > 0 and increase(zugzwang_tracker_events_total[10m]) == 0
+        for: 5m
+        annotations:
+          summary: Messages are waiting and the tracker has applied none for 10 minutes.
+          first_look: Look in the tracker's log for "tracker interrupted", which names the error it is retrying.
+
+      - alert: TrackerRejects
+        expr: increase(zugzwang_tracker_outcomes_total{outcome="rejected"}[1h]) > 0
+        annotations:
+          summary: The tracker rejected a message in the last hour.
+          first_look: Read the reason and time of the newest rows of the stream_rejects table in Postgres.

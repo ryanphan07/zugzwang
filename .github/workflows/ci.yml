@@ -13,7 +13,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck .github/scripts/*.sh
+      - run: shellcheck .github/scripts/*.sh monitoring/check.sh
+  # promtool on the Prometheus config and the tracker's alarms, with their tests.
+  monitoring:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash monitoring/check.sh
   go:
     runs-on: ubuntu-latest
     # The database and stream tests run against a real Postgres (D79) and a real
