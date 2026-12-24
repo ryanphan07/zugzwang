@@ -34,6 +34,7 @@ type Config struct {
 	Listen        string // ZZ_LISTEN, the address serve binds
 	KafkaBrokers  string // ZZ_KAFKA_BROKERS, comma-separated host:port, for serve, tracker and replay-games
 	FollowMax     string // ZZ_FOLLOW_MAX, the most players follow streams at once
+	CloudFront    string // ZZ_BEHIND_CLOUDFRONT, true when only CloudFront can reach serve
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -56,6 +57,7 @@ func Load(envFile string) (Config, error) {
 		Listen:        os.Getenv("ZZ_LISTEN"),
 		KafkaBrokers:  os.Getenv("ZZ_KAFKA_BROKERS"),
 		FollowMax:     os.Getenv("ZZ_FOLLOW_MAX"),
+		CloudFront:    os.Getenv("ZZ_BEHIND_CLOUDFRONT"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"
@@ -140,6 +142,19 @@ func (c Config) MaxFollowed() (int, error) {
 		return 0, fmt.Errorf("ZZ_FOLLOW_MAX must be a number from 1 to %d", maxFollowed)
 	}
 	return n, nil
+}
+
+// BehindCloudFront is ZZ_BEHIND_CLOUDFRONT; unset means false. When true, serve
+// believes CloudFront's headers about the visitor.
+func (c Config) BehindCloudFront() (bool, error) {
+	if c.CloudFront == "" {
+		return false, nil
+	}
+	behind, err := strconv.ParseBool(c.CloudFront)
+	if err != nil {
+		return false, errors.New("ZZ_BEHIND_CLOUDFRONT must be true or false")
+	}
+	return behind, nil
 }
 
 // loadEnvFile handles plain KEY=VALUE lines, # comments and optional quotes.

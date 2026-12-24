@@ -1,7 +1,7 @@
 # The live host (D7): one EC2 machine in the ECS cluster zz for Kafka, Postgres,
 # monitoring and the Go services. Everything here is behind live_host_enabled,
 # which is off, so this file creates nothing until it is switched on. What runs
-# on the machine is in live_services.tf.
+# on the machine is in live_services.tf, and its public address in live_public.tf.
 #
 # Costs while on (docs/budget.md): the instance, two gp3 volumes, one public
 # IPv4 address and logs. The switch stays off until those rows are there.
@@ -25,29 +25,41 @@ locals {
 
 # ---- Network ------------------------------------------------------------------
 
-# Nothing in: a shell comes through Session Manager, which the host dials out
-# to. HTTPS out covers Lichess, ECR, ECS, SSM and Logs. Security groups do not
-# filter the VPC's own DNS and time servers, so those need no rule.
+# In: only CloudFront, to the site's port (live_public.tf). A shell comes through
+# Session Manager, which the host dials out to. HTTPS out covers Lichess, ECR,
+# ECS, SSM and Logs. Security groups do not filter the VPC's own DNS and time
+# servers, so those need no rule.
+#
+# The rules are resources of their own because the one for CloudFront needs the
+# host to exist first.
 resource "aws_security_group" "live" {
   count = var.live_host_enabled ? 1 : 0
 
   name        = "zz-live"
-  description = "Live host: HTTPS out, nothing in (D7)."
+  description = "Live host: HTTPS out, the site from CloudFront in (D7)."
   vpc_id      = aws_vpc.main.id
 
-  # Written out, not omitted: with no ingress argument Terraform would ignore a
-  # rule someone added by hand; an empty list removes it.
-  ingress = []
-
-  egress {
-    description = "HTTPS to Lichess and AWS APIs"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
   tags = { Name = "zz-live" }
+}
+
+resource "aws_vpc_security_group_egress_rule" "live_https" {
+  count = var.live_host_enabled ? 1 : 0
+
+  security_group_id = aws_security_group.live[0].id
+  description       = "HTTPS to Lichess and AWS APIs"
+  ip_protocol       = "tcp"
+  from_port         = 443
+  to_port           = 443
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
+# Removes any rule that someone added by hand.
+resource "aws_vpc_security_group_rules_exclusive" "live" {
+  count = var.live_host_enabled ? 1 : 0
+
+  security_group_id = aws_security_group.live[0].id
+  ingress_rule_ids  = [aws_vpc_security_group_ingress_rule.live_site[0].id]
+  egress_rule_ids   = [aws_vpc_security_group_egress_rule.live_https[0].id]
 }
 
 # ---- Role ---------------------------------------------------------------------
@@ -212,8 +224,12 @@ resource "aws_instance" "live" {
   }
 
   # The agent registers and Session Manager connects in the first minutes, so
-  # the permissions and the route out must exist before the machine boots.
-  depends_on = [aws_iam_role_policy.live_host, aws_route_table_association.public]
+  # the permissions and the way out must exist before the machine boots.
+  depends_on = [
+    aws_iam_role_policy.live_host,
+    aws_route_table_association.public,
+    aws_vpc_security_group_egress_rule.live_https,
+  ]
 }
 
 # ---- Data disk --------------------------------------------------------------------

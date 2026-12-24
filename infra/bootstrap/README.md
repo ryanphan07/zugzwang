@@ -48,7 +48,13 @@ The last command prompts for the address the budget alarms email; it is a secret
 Only you apply this root. If a later session needs zz-apply or the boundary to allow more, it edits these files in a PR, and you rerun `terraform apply` here after merge.
 
 ## Before the live host
-`infra/main/host.tf` describes the live EC2 host behind `live_host_enabled`, which is off. Before it can be switched on, this root must be applied once more: `zz-apply` learns to manage instance profiles under `/zz/` and to pass roles to EC2, and the boundary gains the ECS agent's and Session Manager's actions. After the pull request is merged and pulled, from the repository root with your admin credentials in the environment:
+`infra/main/host.tf` describes the live EC2 host behind `live_host_enabled`, which is off. Before it can be switched on, this root must be applied once more. One run covers everything planned for the live host so far:
+- `zz-apply` learns to manage instance profiles under `/zz/`, and to pass roles under `/zz/` to EC2 and to EventBridge Scheduler.
+- The boundary gains the ECS agent's and Session Manager's actions, starting `zz-*` tasks in cluster `zz` on a schedule (with the roles those tasks use), and publishing to `zz-*` SNS topics.
+
+CloudFront and its VPC origins, certificates, the `zz-backup-*` bucket, SNS topics, CloudWatch alarms and schedules need nothing here: `PowerUserAccess`, which `zz-apply` already has, covers creating them.
+
+After the pull request is merged and pulled, from the repository root with your admin credentials in the environment:
 ```
 terraform -chdir=infra/bootstrap apply
 ```

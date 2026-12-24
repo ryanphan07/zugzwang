@@ -4,21 +4,22 @@
 # behind live_host_enabled. Only the two secrets below exist while that is off,
 # so that Ryan can set them before he turns it on.
 #
-# Every task is on the host's network and every program listens on 127.0.0.1
-# only, so nothing here can be reached from another machine. The cost of the
-# host network is described at metadata_options in host.tf.
+# Every task is on the host's network. The site listens on the host's private
+# address, where only CloudFront can reach it (live_public.tf). Every other
+# program listens on 127.0.0.1 only, so no other machine can reach it. The cost
+# of the host network is described at metadata_options in host.tf.
 #
 # Costs: none beyond the host's (standard SSM parameters and ECS on EC2 are
 # free). The logs go to /zz/live, which is in the host's estimate.
 
 variable "live_base_url" {
-  description = "Origin the live site is opened at, with no path; cookies and the Lichess redirect are built from it. The default works through a Session Manager port forward to 8080."
+  description = "Origin the live site is opened at, with no path; cookies and the Lichess redirect are built from it. Empty, the normal case: live_domain once its certificate is issued, otherwise the distribution's own address."
   type        = string
-  default     = "http://localhost:8080"
+  default     = ""
 
   validation {
-    condition     = can(regex("^https?://[^/?#]+$", var.live_base_url))
-    error_message = "live_base_url must be http(s)://host[:port] with no path, as ZZ_BASE_URL requires."
+    condition     = var.live_base_url == "" || can(regex("^https?://[^/?#]+$", var.live_base_url))
+    error_message = "live_base_url must be empty or http(s)://host[:port] with no path, as ZZ_BASE_URL requires."
   }
 }
 
@@ -183,8 +184,10 @@ locals {
         essential = true
         command   = ["serve"]
         environment = concat(local.live_go_environment, [
-          { name = "ZZ_LISTEN", value = "127.0.0.1:8080" },
-          { name = "ZZ_BASE_URL", value = var.live_base_url },
+          { name = "ZZ_LISTEN", value = "${join("", aws_instance.live[*].private_ip)}:${local.live_site_port}" },
+          { name = "ZZ_BASE_URL", value = local.live_site_url },
+          # True because the security group lets nothing else in.
+          { name = "ZZ_BEHIND_CLOUDFRONT", value = "true" },
           { name = "ZZ_DATA_DIR", value = "/tmp/zugzwang" },
           { name = "GOMEMLIMIT", value = "300MiB" },
         ])
@@ -192,7 +195,7 @@ locals {
           { name = "ZZ_TOKEN_KEY", valueFrom = local.live_secret_arns.token_key },
           { name = "ZZ_CONTACT_EMAIL", valueFrom = local.live_secret_arns.contact_email },
         ])
-        portMappings      = [{ containerPort = 8080, hostPort = 8080, protocol = "tcp" }]
+        portMappings      = [{ containerPort = local.live_site_port, hostPort = local.live_site_port, protocol = "tcp" }]
         memoryReservation = 128
         memory            = 384
         stopTimeout       = 30
