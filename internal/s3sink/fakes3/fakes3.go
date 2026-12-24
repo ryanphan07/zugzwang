@@ -4,6 +4,8 @@ package fakes3
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -91,6 +93,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		sum := sha256.Sum256(body)
+		got := base64.StdEncoding.EncodeToString(sum[:])
+		if sent := r.Header.Get("x-amz-checksum-sha256"); sent != "" {
+			if sent != got {
+				http.Error(w, "BadDigest", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("x-amz-checksum-sha256", got)
 		}
 		s.mu.Lock()
 		s.objects[key] = body

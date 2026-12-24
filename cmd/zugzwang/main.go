@@ -42,6 +42,8 @@ const usage = `usage:
   zugzwang serve     (the site, and followed players' finished Lichess games into Kafka; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
   zugzwang tracker [-group name] [-topic name] [-batch n] [-session-timeout d] [-metrics-port p] [-report file]     (scores games from Kafka into Postgres)
   zugzwang replay-games -in DIR -user LICHESS_ID [-site lichess|chesscom] [-topic name]     (a signed-in player's games into Kafka)
+  zugzwang backup-upload     (the dump in ZZ_BACKUP_DIR into ZZ_BACKUP_BUCKET; the live host's backup task)
+  zugzwang restore-check -saved FILE     (compares every table with the values saved beside a dump; scripts/restore.sh)
   zugzwang loadgen -out DIR [-players n] [-games n] [-seed s]     (synthetic players' games as Parquet)
   zugzwang replay -in DIR [-rate events/s] [-duration d] [-out DIR] [-metrics-port p] [-batch n] [-topic name]     (loadgen's games through Kafka into a tracker, measured)
   zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
@@ -94,6 +96,13 @@ func run(ctx context.Context, args []string) error {
 		return runLoadgen(ctx, args[1:])
 	case "replay":
 		return runReplay(ctx, args[1:])
+	case "backup-upload":
+		if len(args) > 1 {
+			return errUsage
+		}
+		return runBackupUpload(ctx)
+	case "restore-check":
+		return runRestoreCheck(ctx, args[1:])
 	case "lambda":
 		return runLambda(ctx)
 	}

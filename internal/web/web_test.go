@@ -459,3 +459,15 @@ func TestNonOwnerCannotRetryChessCom(t *testing.T) {
 		t.Error("a refused retry called a site")
 	}
 }
+
+// The About page and the delete button say how long backup copies last.
+func TestPagesSayHowLongBackupsLast(t *testing.T) {
+	w := newWorld(t, "someone_else")
+	w.get("/auth/login")
+	_, about := w.get("/about")
+	for path, page := range map[string]string{"/about": about, "/profile": w.profile()} {
+		if !strings.Contains(page, "before you delete") || !strings.Contains(page, "are gone after about 7 days") {
+			t.Errorf("%s does not say how long backup copies last", path)
+		}
+	}
+}

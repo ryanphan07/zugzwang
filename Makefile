@@ -1,4 +1,4 @@
-.PHONY: lint test check postgres stream-up serve tracker tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke
+.PHONY: lint test check postgres stream-up serve tracker tilt-golden restore-drill build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke
 
 DAYS ?= 3
 
@@ -39,6 +39,14 @@ serve: stream-up
 
 build:
 	go build -o bin/zugzwang ./cmd/zugzwang
+
+# Invented players, dumped as the live host's backup task dumps them, restored
+# into a second database and compared table by table. CI has its own Postgres on
+# the same port and passes DRILL_POSTGRES= to skip the compose one.
+DRILL_POSTGRES ?= postgres
+
+restore-drill: $(DRILL_POSTGRES)
+	scripts/restore-drill.sh
 
 # A 30-second replay of synthetic games through the real tracker, to show that
 # the load tool works; its numbers are not results. It has its own database in
