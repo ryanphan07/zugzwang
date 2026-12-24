@@ -1,6 +1,6 @@
 # Zugzwang
 
-Chess tilt research and a live nudge service: Spark over Lichess's open game database measures whether players score below their rating-expected result after losses, which kinds of losses do it (blunders, time trouble, cheeky openings and traps, "humiliation"), and when to stop. Players who sign in with Lichess get a personal tilt profile and a nudge between games. Go services, Kafka, PostgreSQL, S3 + Parquet, PySpark on AWS Glue, Stockfish on AWS Lambda, all on AWS through Terraform. Resume project for Ryan Phan (new-grad SWE / data eng). Planning runs in Gemini (docs/planner.md) and another model reviews each PR (docs/reviewer.md, D81); this file is what a build session needs to work in the repo. The plan of record is `docs/plan.md`.
+Chess tilt research and a live session coach: Spark over Lichess's open game database measures whether players score below their rating-expected result after losses, which kinds of losses do it (blunders, time trouble, cheeky openings and traps, "humiliation"), and when to stop. Players who sign in with Lichess get a personal tilt profile and a session page of actual against predicted score. Go services, Kafka, PostgreSQL, S3 + Parquet, PySpark on AWS Glue, Stockfish on AWS Lambda, all on AWS through Terraform. Resume project for Ryan Phan (new-grad SWE / data eng). Planning runs in Gemini (docs/planner.md) and another model reviews each PR (docs/reviewer.md, D81); this file is what a build session needs to work in the repo. The plan of record is `docs/plan.md`.
 
 ## Every session
 Context is cleared after every session. Anything not written into the repo is lost, so write it down.
@@ -14,9 +14,9 @@ Context is cleared after every session. Anything not written into the repo is lo
 
 ## Current phase
 Z2 (AWS, the full-month finding and engine checks) is done (docs/findings.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
-Z3 has started: sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), local only.
-Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, nudges); Z4 load tests, launch and write-up.
-Not yet in scope: Kafka, nudges, any frontend beyond Go templates (D12). Stockfish is in scope from Z2-S4a (D58).
+Z3 has started, local only: sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), the Kafka stream, tracker and Lichess follower, and the session coach page (Z3-S2, D84).
+Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, session coach); Z4 load tests, launch and write-up.
+Not in scope: nudges (D84), any frontend beyond Go templates (D12). Stockfish is in scope from Z2-S4a (D58).
 
 ## Data and account rules (hard requirements)
 - Population data is Lichess's open database (CC0). Never download a full monthly file in a session: use `make sample` (bounded by days, streamed, stops early) or committed fixtures. Raw downloads live under `data/`, which is git-ignored; never commit anything under it.
@@ -42,6 +42,7 @@ make lint            # gofmt check + go vet + .github/scripts/holdout-test.sh (i
 make test            # go test -race ./...
 make check           # lint, test, spark-check; the gate before every commit (needs Docker); starts compose Postgres for the database tests, which plain make test skips
 make serve           # the site on ZZ_LISTEN with compose Postgres (D78-D80); needs ZZ_TOKEN_KEY, ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT; Ryan signs in, a session never does
+zugzwang follow      # sends followed players' finished Lichess games to Kafka until Ctrl-C (D84); run `make build`, then ./bin/zugzwang follow
 make tilt-golden     # rewrite testdata/golden/tilt_sessions.json from sessions.py (D80); go test ./internal/tilt -update rewrites only its inputs, without Spark
 make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL); refuses the holdout month (D23)
 make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)

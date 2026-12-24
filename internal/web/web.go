@@ -1,5 +1,5 @@
 // Package web is the site: Lichess sign-in, the signed-in player's own profile
-// and an about page, as server-rendered Go templates (D12, D78-D80). There is no
+// and session, and an about page, as server-rendered Go templates (D12, D78-D80). There is no
 // route that takes a username, so nobody can open another player's profile (D10).
 package web
 
@@ -25,6 +25,8 @@ var files embed.FS
 const (
 	signInWait = 45 * time.Second // all of sign-in's Lichess calls; an import may hold the request slot
 	revokeWait = 30 * time.Second
+
+	importRefresh = 3 // seconds, while an import runs
 )
 
 // Options are the parts the site is made of.
@@ -39,6 +41,7 @@ type Options struct {
 	// OwnerChessCom is that section's account (D78).
 	IsOwner       func(lichessID string) bool
 	OwnerChessCom string
+	Now           func() time.Time // nil means time.Now
 }
 
 type site struct {
@@ -48,8 +51,11 @@ type site struct {
 
 // New returns the site's handler.
 func New(o Options) (http.Handler, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	s := &site{Options: o, pages: map[string]*template.Template{}}
-	for _, name := range []string{"home", "profile", "about", "message"} {
+	for _, name := range []string{"home", "profile", "session", "about", "message"} {
 		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
@@ -60,9 +66,11 @@ func New(o Options) (http.Handler, error) {
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("GET /profile", s.profile)
+	mux.HandleFunc("GET /session", s.session)
 	mux.HandleFunc("GET /auth/login", s.login)
 	mux.HandleFunc("GET "+auth.CallbackPath, s.callback)
 	mux.HandleFunc("POST /import", s.reimport)
+	mux.HandleFunc("POST /following", s.follow)
 	mux.HandleFunc("POST /account/delete", s.deleteAccount)
 	mux.Handle("GET /static/", http.FileServerFS(files))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
@@ -75,7 +83,7 @@ func New(o Options) (http.Handler, error) {
 type page struct {
 	Title    string
 	SignedIn bool
-	Refresh  bool // reload every few seconds while an import runs
+	Refresh  int // seconds until the page reloads itself; 0 means never
 	Data     any
 }
 
@@ -316,7 +324,11 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		sec.fill(cells, computed, curves)
 		view.Sections = append(view.Sections, sec)
 	}
-	s.render(w, http.StatusOK, "profile", page{Title: "Your profile", SignedIn: true, Refresh: view.Active, Data: view})
+	refresh := 0
+	if view.Active {
+		refresh = importRefresh
+	}
+	s.render(w, http.StatusOK, "profile", page{Title: "Your profile", SignedIn: true, Refresh: refresh, Data: view})
 }
 
 // secured sets the headers every response carries. The policy allows this site's

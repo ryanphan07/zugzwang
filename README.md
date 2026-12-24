@@ -31,12 +31,12 @@ flowchart TB
         db[("Postgres")]
     end
 
-    subgraph live["Live lane, local only; nudges planned"]
+    subgraph live["Live lane, local only"]
         follow["Go follower<br/>finished games"]
         replay["replay-games<br/>own games from local Parquet"]
         kafka["Kafka"]
         tracker["Go session tracker"]
-        nudge["Nudges between games<br/>live page and ntfy"]
+        coach["Session coach page<br/>actual vs expected score"]
     end
 
     curves["Population curves on profiles"]
@@ -56,12 +56,12 @@ flowchart TB
     replay --> kafka --> tracker
     tracker --> db
     follow <--> db
-    tracker -.-> nudge
+    db --> coach
     results -.-> curves -.-> db
     web -.-> deploy
 
     classDef planned stroke-dasharray: 5 5
-    class nudge,curves,deploy planned
+    class curves,deploy planned
 ```
 
 ## What I'd show in an interview
@@ -115,10 +115,10 @@ bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess 
 `ZZ_KAFKA_BROKERS` names the brokers (the default, in [.env.example](.env.example), is the Kafka in [compose.yaml](compose.yaml)). A batch's points, player states and next Kafka offset commit in one Postgres transaction, so a tracker killed at any point resumes with no game lost or scored twice; a test kills it with SIGKILL and compares every row with an uninterrupted run.
 
 ### Follow live Lichess games
-`zugzwang follow` feeds the topic from Lichess: for each signed-in player with following turned on, it keeps their event stream open, fetches each rated game once when it ends (never while it is in progress) and sends it to the tracker. After a lost connection it exports the games it missed. It needs the same `.env` variables as `make serve`, and follows at most `ZZ_FOLLOW_MAX` players (default in [.env.example](.env.example)). No page sets the flag yet:
+`zugzwang follow` feeds the topic from Lichess: for each signed-in player with following turned on, it keeps their event stream open, fetches each rated game once when it ends (never while it is in progress) and sends it to the tracker. After a lost connection it exports the games it missed. It needs the same `.env` variables as `make serve`, and follows at most `ZZ_FOLLOW_MAX` players (default in [.env.example](.env.example)). A signed-in player turns it on with "Follow my games" on "This session" (`/session`), which shows the session's actual score next to the score the ratings predicted:
 ```
 make stream-up && make build
-docker compose exec postgres psql -U zugzwang -c "UPDATE users SET following = true WHERE lichess_id = '<your Lichess ID>'"
+make serve             # sign in, open "This session", press "Follow my games"
 bin/zugzwang follow    # Ctrl-C to stop; make tracker scores the games
 ```
 It is tested against a fake Lichess only; it has not yet run against the real one.
