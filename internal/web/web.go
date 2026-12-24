@@ -9,11 +9,13 @@ import (
 	"embed"
 	"errors"
 	"html/template"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/ryanphan07/zugzwang/internal/auth"
+	"github.com/ryanphan07/zugzwang/internal/follow"
 	"github.com/ryanphan07/zugzwang/internal/history"
 	"github.com/ryanphan07/zugzwang/internal/importer"
 	"github.com/ryanphan07/zugzwang/internal/store"
@@ -25,6 +27,8 @@ var files embed.FS
 const (
 	signInWait = 45 * time.Second // all of sign-in's Lichess calls; an import may hold the request slot
 	revokeWait = 30 * time.Second
+
+	healthWait = 2 * time.Second // under pageWait, so /healthz itself says what is wrong
 
 	importRefresh = 3 // seconds, while an import runs
 )
@@ -41,7 +45,9 @@ type Options struct {
 	// OwnerChessCom is that section's account (D78).
 	IsOwner       func(lichessID string) bool
 	OwnerChessCom string
-	Now           func() time.Time // nil means time.Now
+	// FollowState is how a followed player stands; nil means the page says nothing.
+	FollowState func(user string) follow.State
+	Now         func() time.Time // nil means time.Now
 }
 
 type site struct {
@@ -64,6 +70,7 @@ func New(o Options) (http.Handler, error) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc(healthRoute, s.health)
 	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /session", s.session)
@@ -122,6 +129,23 @@ func (s *site) user(r *http.Request) (string, error) {
 		return "", nil
 	}
 	return id, err
+}
+
+// healthRoute answers a supervisor. It checks the database only: a restart does
+// not bring Kafka or Lichess back.
+const healthRoute = "GET /healthz"
+
+func (s *site) health(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), healthWait)
+	defer cancel()
+	status, text := http.StatusOK, "ok"
+	if err := s.Store.Ping(ctx); err != nil {
+		status, text = http.StatusServiceUnavailable, "database unavailable"
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	io.WriteString(w, text)
 }
 
 func (s *site) home(w http.ResponseWriter, r *http.Request) {
@@ -355,11 +379,15 @@ func (w *statusWriter) WriteHeader(status int) {
 
 // logged writes one line per request with the route's pattern, never the URL:
 // the callback's query holds the authorization code, and a path can hold anything.
+// Health checks come every few seconds and are left out.
 func logged(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{w, http.StatusOK}
 		next.ServeHTTP(sw, r)
+		if r.Pattern == healthRoute {
+			return
+		}
 		slog.Info("request", "route", r.Pattern, "status", sw.status, "duration", time.Since(start).Round(time.Millisecond))
 	})
 }

@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ryanphan07/zugzwang/internal/features"
+	"github.com/ryanphan07/zugzwang/internal/follow"
 	"github.com/ryanphan07/zugzwang/internal/history"
 	"github.com/ryanphan07/zugzwang/internal/stream"
 	"github.com/ryanphan07/zugzwang/internal/stream/streamtest"
@@ -140,6 +142,40 @@ func TestSessionPage(t *testing.T) {
 	if got := resp.Header.Get("Content-Security-Policy"); got != want {
 		t.Errorf("Content-Security-Policy = %q", got)
 	}
+}
+
+func TestSessionFollowState(t *testing.T) {
+	const (
+		connected  = "Connected to Lichess."
+		connecting = "Connecting to Lichess. This can take a minute."
+		full       = "Zugzwang can only follow a limited number of players at once, and every place is taken. You are on the waiting list. Games you finish before a place is free are not added."
+	)
+	var state atomic.Int32
+	w := newWorld(t, "", func(o *Options) {
+		o.FollowState = func(user string) follow.State {
+			if user != me {
+				t.Errorf("asked for the state of %q", user)
+			}
+			return follow.State(state.Load())
+		}
+	})
+	w.get("/auth/login")
+	w.profile()
+	w.session([]string{offText}, []string{connected, connecting, full})
+	w.turn("true")
+	for _, tc := range []struct {
+		state     follow.State
+		want, not []string
+	}{
+		{follow.Connecting, []string{connecting, noGames}, []string{connected, full}},
+		{follow.Connected, []string{connected, noGames}, []string{connecting, full}},
+		{follow.Full, []string{full, "Stop following"}, []string{connected, connecting, "No finished games yet"}},
+	} {
+		state.Store(int32(tc.state))
+		w.session(tc.want, tc.not)
+	}
+	w.turn("false")
+	w.session([]string{offText}, []string{connected, connecting, full})
 }
 
 // A player's rows go through real Kafka and the tracker, and the page shows

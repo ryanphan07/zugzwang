@@ -32,7 +32,7 @@ type Config struct {
 	TokenKey      string // ZZ_TOKEN_KEY, base64 of the 32-byte key that encrypts Lichess tokens (D79)
 	BaseURL       string // ZZ_BASE_URL, the address players open; the OAuth redirect is under it
 	Listen        string // ZZ_LISTEN, the address serve binds
-	KafkaBrokers  string // ZZ_KAFKA_BROKERS, comma-separated host:port, for tracker, replay-games and follow
+	KafkaBrokers  string // ZZ_KAFKA_BROKERS, comma-separated host:port, for serve, tracker and replay-games
 	FollowMax     string // ZZ_FOLLOW_MAX, the most players follow streams at once
 }
 

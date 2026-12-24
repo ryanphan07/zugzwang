@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ryanphan07/zugzwang/internal/coach"
+	"github.com/ryanphan07/zugzwang/internal/follow"
 	"github.com/ryanphan07/zugzwang/internal/history"
 	"github.com/ryanphan07/zugzwang/internal/tilt"
 )
@@ -16,6 +17,8 @@ const sessionRefresh = 15 // seconds, while following is on
 // sessionView is templates/session.html's numbers; the texts are in the template.
 type sessionView struct {
 	Following                 bool
+	Connected, Connecting     bool // at most one of these and Full, and only while following
+	Full                      bool
 	Games                     int
 	GameWord                  string
 	Actual, Predicted         string
@@ -68,6 +71,10 @@ func (s *site) session(w http.ResponseWriter, r *http.Request) {
 		LongActual: score(long.Actual), LongPredicted: predicted(long.Predicted),
 		LongRange: strconv.FormatFloat(long.Range, 'f', 1, 64),
 		Excluded:  current.Excluded,
+	}
+	if following && s.FollowState != nil {
+		state := s.FollowState(user)
+		view.Connected, view.Connecting, view.Full = state == follow.Connected, state == follow.Connecting, state == follow.Full
 	}
 	title := "This session"
 	if now.Games > 0 && s.Now().Sub(current.End) >= tilt.SessionGapS*time.Second {

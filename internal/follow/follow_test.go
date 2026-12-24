@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strconv"
@@ -62,6 +63,8 @@ type world struct {
 	topic   string
 	logs    syncBuffer
 	users   []string
+
+	follower *follow.Follower // the last one run started
 
 	mu    sync.Mutex
 	waits []time.Duration // the client's waits after a 429
@@ -153,7 +156,8 @@ func (w *world) run(change ...func(*follow.Options)) (stop func()) {
 		f(&opts)
 	}
 	done := make(chan error, 1)
-	go func() { done <- follow.New(opts).Run(ctx) }()
+	w.follower = follow.New(opts)
+	go func() { done <- w.follower.Run(ctx) }()
 	stop = sync.OnceFunc(func() {
 		cancel()
 		select {
@@ -463,6 +467,49 @@ func TestLimitAndFlag(t *testing.T) {
 	if strings.Contains(w.logs.String(), "follow interrupted") {
 		t.Errorf("stopping is not an interruption:\n%s", &w.logs)
 	}
+}
+
+func TestState(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.signIn("zzfx_alice", "zzfx_bruno")
+	hold := make(chan struct{})
+	w.run(func(o *follow.Options) {
+		o.Max = 1
+		o.Sleep = func(ctx context.Context, _ time.Duration) error { // the wait before a reconnect
+			select {
+			case <-hold:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	is := func(user string, want follow.State) {
+		t.Helper()
+		w.until(fmt.Sprintf("%s has state %d", user, want), func() bool { return w.follower.State(user) == want })
+	}
+	is("zzfx_alice", follow.Connected)
+	is("zzfx_bruno", follow.Full)
+	if got := w.follower.State("zzfx_stranger"); got != follow.Connecting {
+		t.Errorf("a user who is not followed has state %d", got)
+	}
+
+	w.ready("zzfx_alice", 1)
+	w.lichess.drop("zzfx_alice")
+	is("zzfx_alice", follow.Connecting) // and it stays so until hold closes
+	close(hold)
+	is("zzfx_alice", follow.Connected)
+
+	w.setFollowing("zzfx_alice", false)
+	is("zzfx_bruno", follow.Connected)
+	is("zzfx_alice", follow.Connecting)
+
+	// One who stops waiting is forgotten too.
+	w.setFollowing("zzfx_alice", true)
+	is("zzfx_alice", follow.Full)
+	w.setFollowing("zzfx_alice", false)
+	is("zzfx_alice", follow.Connecting)
 }
 
 func TestSilentStreamReconnects(t *testing.T) {

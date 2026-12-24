@@ -29,9 +29,10 @@ import (
 // set it is zugzwang, race detector included.
 func TestMain(m *testing.M) {
 	if os.Getenv("ZZ_TEST_MAIN") != "" {
-		// follow talks to the test's fake, and without one to a closed port:
+		// serve talks to the test's fake, and without one to a closed port:
 		// no test reaches lichess.org.
-		followBaseURL = cmp.Or(os.Getenv("ZZ_TEST_LICHESS_URL"), "http://127.0.0.1:1")
+		lichessBaseURL = cmp.Or(os.Getenv("ZZ_TEST_LICHESS_URL"), "http://127.0.0.1:1")
+		followTopic = cmp.Or(os.Getenv("ZZ_TEST_TOPIC"), followTopic)
 		main()
 		return
 	}

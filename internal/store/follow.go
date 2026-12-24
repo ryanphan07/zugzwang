@@ -8,6 +8,14 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// Ping reports whether the database answers.
+func (s *Store) Ping(ctx context.Context) error {
+	if err := s.pool.Ping(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	return nil
+}
+
 // Followed returns the users who have following turned on, oldest account first.
 func (s *Store) Followed(ctx context.Context) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `SELECT lichess_id FROM users WHERE following ORDER BY created_at, lichess_id`)

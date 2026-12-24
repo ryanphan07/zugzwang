@@ -10,6 +10,7 @@ import (
 
 	"github.com/ryanphan07/zugzwang/internal/auth"
 	"github.com/ryanphan07/zugzwang/internal/config"
+	"github.com/ryanphan07/zugzwang/internal/follow"
 	"github.com/ryanphan07/zugzwang/internal/history"
 	"github.com/ryanphan07/zugzwang/internal/importer"
 	"github.com/ryanphan07/zugzwang/internal/sources"
@@ -17,15 +18,21 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/web"
 )
 
+// lichessBaseURL is a variable only so that the command's tests can point every
+// Lichess request at a fake.
+var lichessBaseURL = history.LichessBaseURL
+
 // runServe wires the site together (D78-D80). One sources.Client is shared by
-// sign-in and imports, so the whole process sends one request at a time.
+// sign-in, imports and the follower, so the whole process sends one request at
+// a time (D2).
 func runServe(ctx context.Context) (err error) {
 	cfg, err := config.Load(".env")
 	if err != nil {
 		return err
 	}
 	key, keyErr := cfg.RequireTokenKey()
-	if err := errors.Join(keyErr, cfg.RequireContactEmail(), cfg.RequirePlayerSalt(), cfg.RequireBaseURL()); err != nil {
+	limit, limitErr := cfg.MaxFollowed()
+	if err := errors.Join(keyErr, limitErr, cfg.RequireContactEmail(), cfg.RequirePlayerSalt(), cfg.RequireBaseURL()); err != nil {
 		return err
 	}
 	sealer, err := auth.NewSealer(key)
@@ -45,7 +52,7 @@ func runServe(ctx context.Context) (err error) {
 
 	client := sources.New(cfg.ContactEmail)
 	opts := importer.Options{
-		Store: db, Client: client, DataDir: cfg.DataDir, Salt: cfg.PlayerSalt,
+		Store: db, Client: client, DataDir: cfg.DataDir, Salt: cfg.PlayerSalt, LichessURL: lichessBaseURL,
 		Owner: cfg.LichessUser, OwnerChessCom: cfg.ChessComUser,
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -55,16 +62,29 @@ func runServe(ctx context.Context) (err error) {
 		worker <- im.Run()
 		cancel() // without its worker the site should stop, not queue imports forever
 	}()
-	defer func() { // runs before db.Close, so the worker never sees a closed pool
+	follower := &siteFollower{
+		brokers: strings.Split(cfg.KafkaBrokers, ","),
+		opts: follow.Options{
+			Store: db, Client: client, Sealer: sealer, Salt: cfg.PlayerSalt, Max: limit, BaseURL: lichessBaseURL,
+		},
+	}
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		follower.run(ctx)
+	}()
+	defer func() { // runs before db.Close, so neither goroutine sees a closed pool
 		cancel()
+		<-followed
 		err = errors.Join(err, <-worker)
 	}()
 
 	handler, err := web.New(web.Options{
 		Store: db, Importer: im, Sealer: sealer, BaseURL: cfg.BaseURL,
-		Lichess: auth.NewLichess(history.LichessBaseURL, cfg.BaseURL, client),
+		Lichess: auth.NewLichess(lichessBaseURL, cfg.BaseURL, client),
 		Cookies: &auth.Cookies{Sealer: sealer, Secure: strings.HasPrefix(cfg.BaseURL, "https://"), Now: time.Now},
 		IsOwner: opts.IsOwner, OwnerChessCom: cfg.ChessComUser,
+		FollowState: follower.State,
 	})
 	if err != nil {
 		return err
