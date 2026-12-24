@@ -1,7 +1,19 @@
 {{define "content"}}
 <h1>How do you score after a loss?</h1>
-<p>Zugzwang compares your rated bullet and blitz results with what the ratings predicted, after losing streaks and after quick rematches.</p>
-{{if .SignedIn}}<p><a class="button" href="/profile">Open your profile</a></p>
-{{else}}<p><a class="button" href="/auth/login">Sign in with Lichess</a></p>
-<p class="quiet">Signing in imports your rated Lichess games. Only you can see your profile, and you can delete everything from it at any time.</p>{{end}}
+{{if .SignedIn}}<p class="actions"><a class="button" href="/profile">Open your profile</a> <a class="button" href="/session">Open this session</a></p>
+{{else}}<p>Sign in with Lichess and see your results next to what your ratings predicted: after losing streaks, after quick rematches, and during tonight's session.</p>
+<p><a class="button signin" href="/auth/login">Sign in with Lichess</a></p>
+<p class="quiet under">Free. No password: you sign in on lichess.org.</p>
+<section class="notice example">
+<h2>Example</h2>
+<p><strong>0 from 3 games. Your ratings predicted 1.49.</strong></p>
+<p>Three losses in a row feel like tilt. The page also shows how often such a run happens by chance.</p>
+</section>
+<h2>What happens when you sign in</h2>
+<ul>
+<li>Lichess asks if Zugzwang may read your incoming challenges. That is the smallest permission that lets it notice when a game ends. It cannot play or change anything for you.</li>
+<li>Your rated games are imported. With many games this can take several minutes, and you can close the page.</li>
+<li>Only you can see your profile. One button deletes your data and ends the access.</li>
+</ul>
+<p><a href="/about">How the numbers work</a></p>{{end}}
 {{end}}

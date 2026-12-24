@@ -1,6 +1,7 @@
 {{define "content"}}
 <h1>Your profile</h1>
 <p>Signed in as <strong>{{.Data.Player}}</strong>. Each number is your average score minus the score your rating predicted: 0 is exactly as predicted, +0.050 is five points per hundred games above it. The range is a 95% interval.</p>
+<p>Playing now? <a href="/session">Follow this session</a></p>
 {{if .Data.Active}}<p class="notice" role="status">{{.Data.Progress}} This page refreshes by itself.</p>{{end}}
 {{range .Data.Sections}}
 <section>
