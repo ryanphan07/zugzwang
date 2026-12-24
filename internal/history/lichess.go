@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ryanphan07/zugzwang/internal/features"
 	"github.com/ryanphan07/zugzwang/internal/parse"
 	"github.com/ryanphan07/zugzwang/internal/sources"
 )
@@ -37,6 +38,39 @@ func transient(err error) bool {
 		strings.Contains(m, "GOAWAY") || strings.Contains(m, "server closed idle connection")
 }
 
+// lichessQuery asks for what the parser needs from either export.
+const lichessQuery = "clocks=true&opening=true"
+
+// LichessGameURL exports one game.
+func LichessGameURL(base, id string) string {
+	return fmt.Sprintf("%s/game/export/%s?%s", base, url.PathEscape(id), lichessQuery)
+}
+
+// LichessSinceURL exports a user's finished rated games created at or after
+// since, never one still in progress (D10).
+func LichessSinceURL(base, user string, since time.Time) string {
+	return fmt.Sprintf("%s&ongoing=false&since=%d", lichessUserURL(base, user), since.UnixMilli())
+}
+
+func lichessUserURL(base, user string) string {
+	return fmt.Sprintf("%s/api/games/user/%s?%s&rated=true", base, url.PathEscape(user), lichessQuery)
+}
+
+// LichessRows parses Lichess PGN into both players' rows of each game, by the
+// rules of a history import, but in memory: the opponent's name reaches no file.
+func LichessRows(ctx context.Context, r io.Reader, salt string) ([]features.Row, parse.Stats, error) {
+	var rows rowList
+	st, err := parse.Run(ctx, r, &rows, parse.Options{Salt: salt, Workers: 1})
+	return rows, st, err
+}
+
+type rowList []features.Row
+
+func (l *rowList) Write(rows []features.Row) error {
+	*l = append(*l, rows...)
+	return nil
+}
+
 // runLichess streams the account's rated games, with clocks and openings, in
 // one request to dir/raw.pgn, then parses it. Lichess's export is the same PGN
 // as the monthly files, so it goes through the parser unchanged. A rerun
@@ -46,7 +80,7 @@ func runLichess(ctx context.Context, client Getter, opts Options, dir string) (R
 	if base == "" {
 		base = LichessBaseURL
 	}
-	u := fmt.Sprintf("%s/api/games/user/%s?clocks=true&opening=true&rated=true", base, url.PathEscape(opts.AllowedUser))
+	u := lichessUserURL(base, opts.AllowedUser)
 	res := Result{}
 	raw := filepath.Join(dir, "raw.pgn")
 	for attempt := 0; ; attempt++ {

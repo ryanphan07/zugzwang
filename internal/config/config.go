@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -31,7 +32,8 @@ type Config struct {
 	TokenKey      string // ZZ_TOKEN_KEY, base64 of the 32-byte key that encrypts Lichess tokens (D79)
 	BaseURL       string // ZZ_BASE_URL, the address players open; the OAuth redirect is under it
 	Listen        string // ZZ_LISTEN, the address serve binds
-	KafkaBrokers  string // ZZ_KAFKA_BROKERS, comma-separated host:port, for tracker and replay-games
+	KafkaBrokers  string // ZZ_KAFKA_BROKERS, comma-separated host:port, for tracker, replay-games and follow
+	FollowMax     string // ZZ_FOLLOW_MAX, the most players follow streams at once
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -53,6 +55,7 @@ func Load(envFile string) (Config, error) {
 		BaseURL:       strings.TrimRight(os.Getenv("ZZ_BASE_URL"), "/"),
 		Listen:        os.Getenv("ZZ_LISTEN"),
 		KafkaBrokers:  os.Getenv("ZZ_KAFKA_BROKERS"),
+		FollowMax:     os.Getenv("ZZ_FOLLOW_MAX"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"
@@ -121,6 +124,22 @@ func (c Config) RequireBaseURL() error {
 		return errors.New("ZZ_BASE_URL must be http(s)://host[:port] with no path")
 	}
 	return nil
+}
+
+// maxFollowed is internal/follow's ceiling: each followed player holds a
+// connection to Lichess open.
+const maxFollowed = 20
+
+// MaxFollowed is ZZ_FOLLOW_MAX, from 1 to 20; unset means 20.
+func (c Config) MaxFollowed() (int, error) {
+	if c.FollowMax == "" {
+		return maxFollowed, nil
+	}
+	n, err := strconv.Atoi(c.FollowMax)
+	if err != nil || n < 1 || n > maxFollowed {
+		return 0, fmt.Errorf("ZZ_FOLLOW_MAX must be a number from 1 to %d", maxFollowed)
+	}
+	return n, nil
 }
 
 // loadEnvFile handles plain KEY=VALUE lines, # comments and optional quotes.

@@ -42,6 +42,7 @@ const usage = `usage:
   zugzwang serve     (the site; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
   zugzwang tracker [-group name] [-topic name] [-batch n] [-session-timeout d] [-metrics-port p] [-report file]     (scores games from Kafka into Postgres)
   zugzwang replay-games -in DIR -user LICHESS_ID [-site lichess|chesscom] [-topic name]     (a signed-in player's games into Kafka)
+  zugzwang follow [-topic name]     (finished games of players with following on, from Lichess into Kafka; needs what serve needs)
   zugzwang loadgen -out DIR [-players n] [-games n] [-seed s]     (synthetic players' games as Parquet)
   zugzwang replay -in DIR [-rate events/s] [-duration d] [-out DIR] [-metrics-port p] [-batch n] [-topic name]     (loadgen's games through Kafka into a tracker, measured)
   zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
@@ -90,6 +91,8 @@ func run(ctx context.Context, args []string) error {
 		return runTracker(ctx, args[1:])
 	case "replay-games":
 		return runReplayGames(ctx, args[1:])
+	case "follow":
+		return runFollow(ctx, args[1:])
 	case "loadgen":
 		return runLoadgen(ctx, args[1:])
 	case "replay":

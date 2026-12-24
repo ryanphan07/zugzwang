@@ -10,7 +10,7 @@ Method, tables and limits: [docs/findings.md](docs/findings.md). Every measureme
 Zugzwang is not affiliated with Chess.com or Lichess.
 
 ## What is built
-Solid lines exist in this repository; dashed boxes and arrows are planned. The batch lane has run on AWS; the site and the game stream run only locally, and the site does not yet read the batch results.
+Solid lines exist in this repository; dashed boxes and arrows are planned. The batch lane has run on AWS; the site and the live lane run only locally, and the site does not yet read the batch results.
 
 ```mermaid
 flowchart TB
@@ -32,6 +32,7 @@ flowchart TB
     end
 
     subgraph live["Live lane, local only; nudges planned"]
+        follow["Go follower<br/>finished games"]
         replay["replay-games<br/>own games from local Parquet"]
         kafka["Kafka"]
         tracker["Go session tracker"]
@@ -51,9 +52,10 @@ flowchart TB
     api --> web
     web <--> db
 
+    api --> follow --> kafka
     replay --> kafka --> tracker
     tracker --> db
-    api -.-> kafka
+    follow <--> db
     tracker -.-> nudge
     results -.-> curves -.-> db
     web -.-> deploy
@@ -105,12 +107,21 @@ Open the [local address](http://localhost:8080) once the site is up.
 Only you can see your profile, and "Sign out and delete my data" removes every row and revokes the token. The profile of the account in `ZZ_LICHESS_USER` also shows the Chess.com account in `ZZ_CHESSCOM_USER`; no other profile shows Chess.com games. The session rules are the research job's, ported to Go and checked against it game by game (see [the decisions log](docs/decisions.md)).
 
 ### Run the game stream
-Finished games go through a local Kafka topic, `game-results`, to a tracker that scores each one with the same session rules and writes `game_points` in Postgres. It is local only and nothing feeds it live games yet.
+Finished games go through a local Kafka topic, `game-results`, to a tracker that scores each one with the same session rules and writes `game_points` in Postgres. It is local only.
 ```
-make tracker       # starts Kafka (127.0.0.1:5441) and Postgres, then the tracker; Ctrl-C finishes the batch and stops
+make tracker       # starts Kafka and Postgres, then the tracker; Ctrl-C finishes the batch and stops
 bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess ID>   # after signing in once; safe to repeat
 ```
-`ZZ_KAFKA_BROKERS` (default `127.0.0.1:5441`) names the brokers. A batch's points, player states and next Kafka offset commit in one Postgres transaction, so a tracker killed at any point resumes with no game lost or scored twice; a test kills it with SIGKILL and compares every row with an uninterrupted run.
+`ZZ_KAFKA_BROKERS` names the brokers (the default, in [.env.example](.env.example), is the Kafka in [compose.yaml](compose.yaml)). A batch's points, player states and next Kafka offset commit in one Postgres transaction, so a tracker killed at any point resumes with no game lost or scored twice; a test kills it with SIGKILL and compares every row with an uninterrupted run.
+
+### Follow live Lichess games
+`zugzwang follow` feeds the topic from Lichess: for each signed-in player with following turned on, it keeps their event stream open, fetches each rated game once when it ends (never while it is in progress) and sends it to the tracker. After a lost connection it exports the games it missed. It needs the same `.env` variables as `make serve`, and follows at most `ZZ_FOLLOW_MAX` players (default in [.env.example](.env.example)). No page sets the flag yet:
+```
+make stream-up && make build
+docker compose exec postgres psql -U zugzwang -c "UPDATE users SET following = true WHERE lichess_id = '<your Lichess ID>'"
+bin/zugzwang follow    # Ctrl-C to stop; make tracker scores the games
+```
+It is tested against a fake Lichess only; it has not yet run against the real one.
 
 ### Load the game stream
 `zugzwang loadgen` writes synthetic players' games as Parquet (no real games, players or names), and `zugzwang replay` sends them through Kafka into a tracker it starts, at a chosen rate.
