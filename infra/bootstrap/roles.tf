@@ -141,8 +141,24 @@ data "aws_iam_policy_document" "apply_iam" {
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
-      values   = ["glue.amazonaws.com", "lambda.amazonaws.com", "ecs-tasks.amazonaws.com"]
+      values   = ["glue.amazonaws.com", "lambda.amazonaws.com", "ecs-tasks.amazonaws.com", "ec2.amazonaws.com"]
     }
+  }
+
+  # An EC2 host takes its role through an instance profile. Putting a role in a
+  # profile also needs iam:PassRole on that role (the statement above), so only
+  # roles under /zz/, which carry the boundary, can end up on a host.
+  statement {
+    sid = "ManageWorkloadInstanceProfiles"
+    actions = [
+      "iam:CreateInstanceProfile",
+      "iam:DeleteInstanceProfile",
+      "iam:TagInstanceProfile",
+      "iam:UntagInstanceProfile",
+      "iam:AddRoleToInstanceProfile",
+      "iam:RemoveRoleFromInstanceProfile",
+    ]
+    resources = ["arn:${local.partition}:iam::${local.account_id}:instance-profile/zz/*"]
   }
 
   # PowerUserAccess allows s3:*; the state bucket must survive a bad apply.
@@ -169,7 +185,7 @@ resource "aws_iam_role_policy" "apply_iam" {
 
 # ---- Workload permissions boundary --------------------------------------------
 
-# The most any role created by CI (Glue job, Lambda, ECS tasks) can ever do,
+# The most any role created by CI (Glue job, Lambda, ECS tasks, EC2 host) can ever do,
 # whatever policy CI attaches to it: data-plane services only, never IAM.
 data "aws_iam_policy_document" "workload_boundary" {
   statement {
@@ -198,6 +214,43 @@ data "aws_iam_policy_document" "workload_boundary" {
     sid       = "ReadWorkloadParameters"
     actions   = ["ssm:GetParameters"]
     resources = ["arn:${local.partition}:ssm:${var.region}:${local.account_id}:parameter/zz/*"]
+  }
+
+  # The ECS agent on the live host (D7). From AmazonEC2ContainerServiceforEC2Role:
+  # https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AmazonEC2ContainerServiceforEC2Role.html
+  # with ecs:Submit* written out. Its ECR, logs and ec2:DescribeTags actions are
+  # in WorkloadServices. Left out: ecs:CreateCluster (Terraform owns the
+  # cluster), ecs:TagResource and ecs:ListTagsForResource (the agent uses them
+  # only for tag propagation and tags in task metadata, both off).
+  statement {
+    sid = "EcsAgentOnHost"
+    actions = [
+      "ecs:DiscoverPollEndpoint",
+      "ecs:RegisterContainerInstance",
+      "ecs:DeregisterContainerInstance",
+      "ecs:UpdateContainerInstancesState",
+      "ecs:Poll",
+      "ecs:StartTelemetrySession",
+      "ecs:SubmitAttachmentStateChanges",
+      "ecs:SubmitContainerStateChange",
+      "ecs:SubmitTaskStateChange",
+    ]
+    resources = ["*"]
+  }
+
+  # Session Manager's minimal instance permissions, without the optional KMS, S3
+  # and log delivery. None of these reads a parameter (D48 stays the only way):
+  # https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-create-iam-instance-profile.html
+  statement {
+    sid = "SessionManagerOnHost"
+    actions = [
+      "ssm:UpdateInstanceInformation",
+      "ssmmessages:CreateControlChannel",
+      "ssmmessages:CreateDataChannel",
+      "ssmmessages:OpenControlChannel",
+      "ssmmessages:OpenDataChannel",
+    ]
+    resources = ["*"]
   }
 
   statement {

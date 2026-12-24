@@ -46,3 +46,10 @@ The last command prompts for the address the budget alarms email; it is a secret
 
 ## Changing it later
 Only you apply this root. If a later session needs zz-apply or the boundary to allow more, it edits these files in a PR, and you rerun `terraform apply` here after merge.
+
+## Before the live host
+`infra/main/host.tf` describes the live EC2 host behind `live_host_enabled`, which is off. Before it can be switched on, this root must be applied once more: `zz-apply` learns to manage instance profiles under `/zz/` and to pass roles to EC2, and the boundary gains the ECS agent's and Session Manager's actions. After the pull request is merged and pulled, from the repository root with your admin credentials in the environment:
+```
+terraform -chdir=infra/bootstrap apply
+```
+The plan should change two resources in place, `aws_iam_role_policy.apply_iam` and `aws_iam_policy.workload_boundary`: 0 to add, 2 to change, 0 to destroy. If it wants to add, replace or destroy anything, answer `no` and stop. It costs nothing, and no output changes, so nothing needs handing to GitHub again.
