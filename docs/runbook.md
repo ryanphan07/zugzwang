@@ -12,13 +12,22 @@ Needed once: Terraform 1.17.2, the AWS CLI with its [Session Manager plugin](htt
 1. Merge the live host's pull requests (#53, #57, #58, #59 and this runbook's) and approve the Terraform run on main. It creates the two secrets as placeholders and costs nothing.
 2. `git switch main && git pull --ff-only`
 3. `make live-prepare PROFILE=$AWS_PROFILE DRY_RUN=1` to see every step, then without `DRY_RUN=1`. It applies `infra/bootstrap` after you type `yes`, stores the two secrets, and takes the switch-on pull request out of draft.
-4. Merge that pull request and approve its run. **Costs start here.** It may take over 15 minutes.
+4. Merge that pull request and approve its run. **Costs start here.** It may take over 15 minutes. The run ends by checking the site, and its summary shows the address.
 5. Click **Confirm subscription** in the mail from AWS. No alarm arrives before that.
-6. Check the site, then sign in yourself:
+6. Open the address and sign in yourself. To check the site again:
 ```
 make live-check URL=https://$(aws cloudfront list-distributions --query "DistributionList.Items[?Comment=='zz-live'].DomainName" --output text)
 ```
 If the run fails at the CloudFront distribution, AWS may want to verify the account first: open a support case, then `gh run rerun <id>`. If CloudFront cannot reach the host, the VPC origin in a public subnet (never tried) is the first suspect.
+
+## The check after a deploy failed
+
+While the host is on, every Terraform run on main ends with "Check the live site": it waits up to 15 minutes for `/healthz`, then runs `scripts/live-check.sh`. Red there means Terraform applied, but the site is not right; the resources exist and are billed. The run's summary has the address and the lines that failed.
+
+- Nothing answered: see whether the four services run (`aws ecs describe-services --cluster zz --services zz-live-site zz-live-postgres zz-live-kafka zz-live-tracker`), then read the `live/site` log ("Look at it"). If the services run, see the CloudFront note under "Go live".
+- Some lines say FAIL: run `make live-check URL=<address>` again. If they still fail, go back ("A new version, and going back").
+
+Once fixed, `gh run rerun <id> --failed` and approve.
 
 ## Look at it
 
@@ -173,7 +182,7 @@ aws ec2 delete-snapshot --snapshot-id <id>
 
 ## What it costs
 
-Estimates from AWS's list prices, not measured; the rows are in `docs/budget.md`, or in `docs/pending/` until folded in.
+Estimates from AWS's list prices, not measured; the rows are in `docs/budget.md`.
 
 | While on | A month |
 | --- | --- |

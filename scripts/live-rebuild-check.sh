@@ -57,7 +57,7 @@ done
 # The same mocks as the monitoring test, one run with the switch on, to read the
 # task definitions out of.
 {
-  sed -n '1,/^# live_host_enabled is not set here/p' infra/main/tests/live_monitoring.tftest.hcl
+  sed '/^run /,$d' infra/main/tests/live_monitoring.tftest.hcl
   printf 'run "rebuild" {\n  command = plan\n  variables {\n    live_host_enabled = true\n  }\n}\n'
 } >infra/main/tests/zz_rebuild.tftest.hcl
 terraform -chdir=infra/main test -filter=tests/zz_rebuild.tftest.hcl -verbose -json >"$work/plan.jsonl" || {

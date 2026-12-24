@@ -25,9 +25,12 @@ variables {
   spark_image_tag  = "0000000000000000000000000000000000000000"
 }
 
-# live_host_enabled is not set here, so this also tests its default.
-run "off_by_default" {
+run "off_creates_nothing" {
   command = plan
+
+  variables {
+    live_host_enabled = false
+  }
 
   assert {
     condition     = length(aws_instance.live) == 0
@@ -55,12 +58,9 @@ run "off_by_default" {
   }
 }
 
+# live_host_enabled is not set here, so this also tests its default.
 run "on" {
   command = plan
-
-  variables {
-    live_host_enabled = true
-  }
 
   assert {
     condition     = aws_instance.live[0].instance_type == "t3.small"
