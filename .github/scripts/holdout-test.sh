@@ -40,6 +40,11 @@ done
 for m in check probe; do
   expect "no holdout $m" 1 "has no $m run" env "${blank[@]}" ZZ_HOLDOUT=1 MONTH=2026-11 MODE=$m bash "$S/run-engine.sh" check
 done
+spread=("${blank[@]}" JOB=spread)
+expect "spread accepts the discovery month" 0 "" env "${spread[@]}" MONTH=2026-10 bash "$S/run-spark.sh" check
+expect "spread refuses the holdout month" 1 "is the holdout month (D23)" env "${spread[@]}" MONTH=2026-11 bash "$S/run-spark.sh" check
+expect "spread refuses days" 1 "job=spread takes no days" env "${spread[@]}" DAYS=1 MONTH=2026-10 bash "$S/run-spark.sh" check
+expect "spread refuses ZZ_HOLDOUT" 1 "does not run on the holdout month" env "${spread[@]}" ZZ_HOLDOUT=1 MONTH=2026-11 bash "$S/run-spark.sh" check
 expect "run-spark holdout needs ZZ_HOLDOUT" 1 "from run-holdout.yml only" env "${blank[@]}" MONTH=2026-10 bash "$S/run-spark.sh" holdout
 
 printf '%s\n' '| Discovery 2026-10: H1 | x |' '| Published games 2026-11 (D47) | 1,234 | 2026-12-20 |' >"$T/metrics.md"
@@ -91,6 +96,7 @@ case "$1 $2" in
   echo "$cmd" >>"$FAKE/calls"
   case $cmd in
   "--job family"*) echo results/month=2026-11/_FAMILY_SUCCESS >>"$FAKE/keys" ;;
+  "--job spread"*) echo results/month=2026-10/player_spread.json >>"$FAKE/keys" ;;
   "--month"*) echo results/month=2026-11/_SUCCESS >>"$FAKE/keys" ;;
   esac
   echo arn:aws:ecs:x:y:task/zz/0123456789abcdef0123456789abcdef
@@ -122,6 +128,11 @@ JSON
 echo '{"parse": {"games_read": 1234}, "parquet_rows": 7, "rows_read": 7, "rows_written": 7, "rows_excluded": {}, "games_by_speed_class": {}}' >"$T/summary.json"
 echo '{"sample": {"selected": 3, "labelled": 3, "skipped": {}}, "funnel": {}, "sampled_losses": {}, "loss_types": []}' >"$T/loss_type_family.json"
 echo '{"primary": []}' >"$T/estimates.json"
+cat >"$T/player_spread.json" <<JSON
+{"exploratory": true, "month": "2026-10", "speeds": [
+ {"speed_class": "bullet", "players": 12, "mean_change": -0.01, "spread": 0.002, "ci_low": 0.001, "ci_high": 0.003, "se": 0.0005, "typical_difference": 0.04},
+ {"speed_class": "blitz", "players": 1, "mean_change": null, "spread": null, "ci_low": null, "ci_high": null, "se": null, "typical_difference": null}]}
+JSON
 
 # world <key...>: a fresh bucket holding these keys, and nothing running.
 world() {
@@ -199,6 +210,20 @@ chain "a running zz-spark task" 1 "dispatch the stage again when it has stopped"
 world; echo 0 >"$FAKE/exit"
 expect "run-spark's own family run is unchanged" 1 "_FAMILY_SUCCESS is missing" "${with[@]}" ZZ_HOLDOUT='' MONTH=2026-10 JOB=family bash "$S/run-spark.sh" run
 calls "no --holdout outside run-holdout" "--job family --month 2026-10 --data s3a://zz-data-test"
+
+spread_run=("${with[@]}" ZZ_HOLDOUT='' MONTH=2026-10 JOB=spread)
+spread_cmd="--job spread --month 2026-10 --data s3a://zz-data-test"
+world
+expect "spread run: the null row" 0 "| blitz | 1 | null | null | [null, null] | null | null |" "${spread_run[@]}" bash "$S/run-spark.sh" run
+for text in "| bullet | 12 | -0.01 | 0.002 | [0.001, 0.003] | 0.0005 | 0.04 |" "Exploratory"; do
+  grep -qF -- "$text" "$T/github" || { echo "FAIL spread summary lacks \"$text\""; failed=1; }
+done
+calls "spread command" "$spread_cmd"
+world
+expect "spread run with overwrite" 0 "" "${spread_run[@]}" OVERWRITE=true bash "$S/run-spark.sh" run
+calls "spread command with overwrite" "$spread_cmd --overwrite"
+world
+expect "spread without its file" 1 "player_spread.json is missing" "${spread_run[@]}" TASK_ID=0123456789abcdef0123456789abcdef bash "$S/run-spark.sh" run
 
 ((failed)) || echo "holdout-test: ok"
 exit "$failed"

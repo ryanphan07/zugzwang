@@ -9,7 +9,8 @@ name: Run month on Spark (Fargate)
 # unless it exited 0, shows the stage counts and, for a full month, checks the
 # Athena counts. job=family (D73) runs the loss-type family instead, on the
 # month's finished output and the engine sample's labels, and shows its result
-# next to H1 and H2. Builds nothing: the image and task definition come from
+# next to H1 and H2. job=spread runs the exploratory spread between players on
+# the month's finished output (whole month only). Builds nothing: the image and task definition come from
 # terraform.yml's apply. Every run waits for Ryan's approval of aws-apply.
 #
 # Never alongside run-month: the account's Fargate quota is 6 vCPU and each
@@ -25,10 +26,10 @@ on:
         required: true
         type: string
       job:
-        description: "month: sessions, H1 and H2. family: the loss-type family on the engine labels (D73; whole month only)."
+        description: "month: sessions, H1 and H2. family: the loss-type family on the engine labels (D73; whole month only). spread: the exploratory spread between players (whole month only)."
         required: false
         type: choice
-        options: [month, family]
+        options: [month, family, spread]
         default: month
       days:
         description: "First n days only (counts and timings, no estimates); blank runs the whole month."

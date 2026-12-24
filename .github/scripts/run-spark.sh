@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Used by .github/workflows/run-spark.yml (D70) and run-holdout.yml (D76).
 #   check: validate MONTH, JOB, DAYS, OVERWRITE and TASK_ID; refuse the holdout
-#          month (D23), overwrite=true together with days (D71) and job=family
-#          together with days (D73: the labels cover a full month only).
+#          month (D23), overwrite=true together with days (D71), job=family
+#          together with days (D73: the labels cover a full month only) and
+#          job=spread together with days or ZZ_HOLDOUT=1.
 #   run:   refuse while a zz-parse or another zz-spark task runs (the 6 vCPU
 #          Fargate quota fits one 4-vCPU task, D68); start the zz-spark task
 #          (unless TASK_ID is set), poll it once a minute until it stops, and
 #          exit 1 unless the container exited 0. Then write summary.json's
 #          stage counts to the job summary and, for a full month, check the
 #          Athena tables' counts against them. With JOB=family, write the
-#          family's counts and results and the H1/H2 rows instead (D73).
+#          family's counts and results and the H1/H2 rows instead (D73). With
+#          JOB=spread, write player_spread.json's row per speed instead.
 #   holdout: run-holdout.yml's Spark steps for STAGE (D76). analyze: the month
 #          job, wait for the engine sample's labels, the family job, the confirm
 #          job; family or confirm: that job alone. A job whose marker exists is
@@ -29,7 +31,8 @@
 # zz-apply sessions last at most an hour, so the poll re-assumes zz-apply with
 # a fresh GitHub OIDC token every 45 minutes.
 # Output carries IDs, counts, durations and statuses only: no estimate, except
-# for JOB=family, whose summary prints the family and H1/H2 rows (D73).
+# for JOB=family, whose summary prints the family and H1/H2 rows (D73), and
+# JOB=spread, whose summary prints the exploratory spread rows.
 set -euo pipefail
 
 HOLDOUT_MONTH=2026-11
@@ -60,8 +63,16 @@ check() {
     echo "::error::stage must be analyze, family or confirm"
     exit 1
   fi
-  if [[ ${JOB:-month} != month && ${JOB:-month} != family ]]; then
-    echo "::error::job must be month or family"
+  if [[ ! ${JOB:-month} =~ ^(month|family|spread)$ ]]; then
+    echo "::error::job must be month, family or spread"
+    exit 1
+  fi
+  if [[ ${JOB:-month} == spread && ${ZZ_HOLDOUT:-} == 1 ]]; then
+    echo "::error::job=spread does not run on the holdout month"
+    exit 1
+  fi
+  if [[ ${JOB:-month} == spread && -n $DAYS ]]; then
+    echo "::error::job=spread takes no days: it reads a finished full month"
     exit 1
   fi
   if [[ ${JOB:-month} == family && -n $DAYS ]]; then
@@ -183,7 +194,7 @@ start_task() {
   overrides=$(jq -nc --arg m "$MONTH" --arg d "$DAYS" --arg b "$BUCKET" --arg o "${OVERWRITE:-false}" --arg j "${JOB:-month}" --arg h "${ZZ_HOLDOUT:-}" '{containerOverrides: [{
     name: "spark",
     command: (if $j == "confirm" then ["--job", $j, "--data", "s3a://\($b)"] else
-      (if $j == "family" then ["--job", $j] else [] end) + ["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end) + (if $o == "true" then ["--overwrite"] else [] end) + (if $h == "1" then ["--holdout"] else [] end)
+      (if $j == "family" or $j == "spread" then ["--job", $j] else [] end) + ["--month", $m, "--data", "s3a://\($b)"] + (if $d == "" then [] else ["--days", $d] end) + (if $o == "true" then ["--overwrite"] else [] end) + (if $h == "1" then ["--holdout"] else [] end)
     end)
   }]}')
   arn=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$FAMILY" --launch-type FARGATE \
@@ -372,6 +383,27 @@ family_results() {
   } | tee -a "$SUMMARY"
 }
 
+# job=spread: one row per speed from player_spread.json. The job has no success
+# marker, so the file itself must be there. jq prints null for a value that does
+# not exist.
+spread_results() {
+  aws s3api head-object --bucket "$BUCKET" --key "$PREFIX/player_spread.json" >/dev/null || {
+    echo "::error::$RESULTS/player_spread.json is missing after a successful run"
+    exit 1
+  }
+  aws s3 cp "$RESULTS/player_spread.json" player_spread.json --only-show-errors
+  {
+    echo "#### Spread between players (player_spread.json, month=$MONTH)"
+    echo
+    echo "Exploratory: defined after both months' averages were known. No test and no verdict. Compare the spread with the METRICS.md rows that start with 'Simulation, not data: player spread': players without any true spread also give a small positive value."
+    echo
+    echo "| speed | players | mean change | spread | 95% interval | standard error | typical difference |"
+    echo "| --- | --- | --- | --- | --- | --- | --- |"
+    jq -r '.speeds[] | "| \(.speed_class) | \(.players) | \(.mean_change) | \(.spread) | [\(.ci_low), \(.ci_high)] | \(.se) | \(.typical_difference) |"' player_spread.json
+    echo
+  } | tee -a "$SUMMARY"
+}
+
 # The confirmation table (D76): both months side by side, from results/confirmation.json.
 confirm_results() {
   aws s3 cp "s3://$BUCKET/results/confirmation.json" confirmation.json --only-show-errors
@@ -447,6 +479,8 @@ run)
   wait_task
   if [[ ${JOB:-month} == family ]]; then
     family_results
+  elif [[ ${JOB:-month} == spread ]]; then
+    spread_results
   else
     stage_counts
     [[ -n $DAYS ]] || reconcile
