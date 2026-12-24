@@ -385,8 +385,8 @@ func (r Report) Table(w io.Writer) {
 	fmt.Fprintf(w, "%-20s max %d messages in %d samples\n", "consumer lag", t.ConsumerLagMax, len(t.ConsumerLag))
 	fmt.Fprintf(w, "%-20s %.1f s after the last event\n", "drained", r.DrainSeconds)
 	n := t.Counts
-	fmt.Fprintf(w, "%-20s scored %d  excluded %d  duplicate %d  late %d  unpaired %d  rejected %d\n", "games",
-		n.Scored, n.Excluded, n.Duplicate, n.Late, n.Unpaired, n.Rejected)
+	fmt.Fprintf(w, "%-20s scored %d  excluded %d  duplicate %d  late %d  unpaired %d  rejected %d  gone %d\n", "games",
+		n.Scored, n.Excluded, n.Duplicate, n.Late, n.Unpaired, n.Rejected, n.Gone)
 	if r.Produced.Exhausted && r.DurationSeconds > 0 {
 		fmt.Fprintf(w, "the dataset ran out before the %.0f s did; make a larger one with loadgen -games\n", r.DurationSeconds)
 	}
