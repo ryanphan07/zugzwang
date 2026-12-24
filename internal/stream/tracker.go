@@ -34,6 +34,7 @@ type Options struct {
 	PlayerKey      func(userID, site string) (string, bool)
 	Batch          int           // most messages per transaction; 0 means 500
 	SessionTimeout time.Duration // how long the group waits for a dead tracker; 0 means 45 s
+	Metrics        *Metrics      // if set, gets every committed message's lag
 }
 
 // Tracker consumes the topic as one member of a group and writes game_points.
@@ -413,6 +414,9 @@ func (t *Tracker) apply(ctx context.Context, p *partition, records []*kgo.Record
 	})
 	if err != nil {
 		return err
+	}
+	if t.opts.Metrics != nil {
+		t.opts.Metrics.committed(records, time.Now()) // only those this transaction applied
 	}
 	p.next = next
 	for k, pl := range touched {

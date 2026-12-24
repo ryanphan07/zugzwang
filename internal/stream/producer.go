@@ -53,21 +53,45 @@ func (p *Producer) Close() { p.cl.Close() }
 // with both rows of a game together. After an error, sending the same rows again
 // is safe: the tracker ignores the games it already has.
 func (p *Producer) Send(ctx context.Context, userID, site string, rows []features.Row) error {
-	key := recordKey(userID, site)
 	for batch := range slices.Chunk(rows, sendBatch) {
 		records := make([]*kgo.Record, len(batch))
 		for i := range batch {
-			value, err := json.Marshal(message{version, userID, site, &batch[i]})
-			if err != nil {
-				return fmt.Errorf("encode game: %w", err)
+			var err error
+			if records[i], err = record(userID, site, &batch[i]); err != nil {
+				return err
 			}
-			records[i] = &kgo.Record{Key: key, Value: value}
 		}
 		if err := p.cl.ProduceSync(ctx, records...).FirstErr(); err != nil {
 			return fmt.Errorf("send games: %w", err)
 		}
 	}
 	return nil
+}
+
+// Publish hands one row to the client and returns without waiting for the
+// broker; done gets its answer. It blocks while the client's buffer is full
+// (10,000 records), which bounds the memory. Rows published for one player by
+// one goroutine reach the topic in that order. The record carries when it was
+// published, for a tracker on this machine to measure its lag by.
+func (p *Producer) Publish(ctx context.Context, userID, site string, row *features.Row, done func(error)) error {
+	r, err := record(userID, site, row)
+	if err != nil {
+		return err
+	}
+	stamp(r)
+	p.cl.Produce(ctx, r, func(_ *kgo.Record, err error) { done(err) })
+	return nil
+}
+
+// Flush waits until the broker has answered for every published row.
+func (p *Producer) Flush(ctx context.Context) error { return p.cl.Flush(ctx) }
+
+func record(userID, site string, row *features.Row) (*kgo.Record, error) {
+	value, err := json.Marshal(message{version, userID, site, row})
+	if err != nil {
+		return nil, fmt.Errorf("encode game: %w", err)
+	}
+	return &kgo.Record{Key: recordKey(userID, site), Value: value}, nil
 }
 
 // PlayerRows reads both rows of every game the player took part in from the

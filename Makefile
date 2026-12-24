@@ -1,4 +1,4 @@
-.PHONY: lint test check postgres stream-up serve tracker tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check
+.PHONY: lint test check postgres stream-up serve tracker tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke
 
 DAYS ?= 3
 
@@ -38,6 +38,18 @@ serve: postgres
 
 build:
 	go build -o bin/zugzwang ./cmd/zugzwang
+
+# A 30-second replay of synthetic games through the real tracker, to show that
+# the load tool works; its numbers are not results. It has its own database in
+# the compose Postgres, because a replay removes that database's users, and its
+# own salt, because nothing in it is anyone's.
+load-smoke: export ZZ_DATABASE_URL = postgres://zugzwang:zugzwang@127.0.0.1:5440/zugzwang_load?sslmode=disable
+load-smoke: export ZZ_KAFKA_BROKERS = 127.0.0.1:5441
+load-smoke: export ZZ_PLAYER_SALT = load-smoke
+load-smoke: stream-up build
+	docker compose exec -T postgres sh -c 'psql -U zugzwang -d zugzwang -tAc "SELECT datname FROM pg_database" | grep -qx zugzwang_load || createdb -U zugzwang zugzwang_load'
+	./bin/zugzwang loadgen -out data/load/games -players 1000 -games 40000 -seed 1
+	./bin/zugzwang replay -in data/load/games -rate 2000 -duration 30s -out data/load/smoke
 
 # Both read .env through internal/config; variables already set win over it.
 sample:
