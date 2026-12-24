@@ -516,3 +516,9 @@ Decision: docs/findings.md says what was measured ("not confirmed", both drops u
 Alternative: keep the headline; argue the bias with arithmetic only; correct the estimates by the simulated bias; extend D82 to numbers that have no METRICS.md row.
 Why: failing to reach the floor is not evidence of no effect when the simulation's players without tilt score above zero on H1 by more than the floor. Correcting by a simulated number would replace a measured result with an assumption. A row keeps each value dated, tied to a commit and checkable in one search.
 Tradeoff: the public headline differs from the pre-registered one, and METRICS.md now holds rows that measure the method, not players. The size of the bias depends on assumed values (rating points for an even loss, sessions and games per player, form swings, one speed, no draws, stopping at random): the simulation shows the bias exists and can have either sign, not how large it is in the real months.
+
+## D84 — 2026-12-23 — The live tool is a session coach, not nudges
+Decision: the live tool shows a player's actual score next to the score their ratings predicted, for the current session and, from 10 games on, for all games since following began. It sends nothing, names no threshold and gives no advice to stop or go on. This applies the analysis plan's "If H1 and H2 fail". It supersedes D13 and the nudge half of D11; the live nudge rule in the plan stays unused. The page reloads itself every 15 seconds with a meta refresh, so it needs no script; this replaces D12's Server-Sent Events for now.
+Alternative: nudges from each player's own shrunken history.
+Why: both effects are below the effect floor in both months, and how much players differ was never measured, so a nudge would claim more than the data shows.
+Tradeoff: a player who really does tilt is not told so, and there is no game-end-to-nudge latency to report. An update can be 15 seconds late.

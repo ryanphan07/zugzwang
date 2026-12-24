@@ -1,0 +1,16 @@
+{{define "content"}}
+<h1>{{.Title}}</h1>
+{{with .Data}}
+{{if .Games}}<p><strong>{{.Actual}} from {{.Games}} {{.GameWord}}. Your ratings predicted {{.Predicted}}.</strong></p>
+{{if eq .Games 1}}<p>One game says almost nothing about how you are playing.</p>{{end}}
+{{if .RunOver}}<p>Your losing run is over.</p>{{end}}
+{{if ge .LosingRun 2}}<p>You have lost {{.LosingRun}} in a row. For {{.LosingRun}} games picked in advance with these ratings, that happens at most about 1 time in {{.OneIn}} by chance. Across Lichess, players scored less than 1 point per 100 games below their usual level after losing runs. This page cannot tell you whether to stop.</p>{{end}}
+{{else if .Following}}<p>No finished games yet. Your next rated game will show up here after it ends.</p>{{end}}
+{{if .Excluded}}<p class="quiet">{{.Excluded}} {{if eq .Excluded 1}}game{{else}}games{{end}} left out: ended by a rules infraction or not finished normally.</p>{{end}}
+{{if or .Games .Following}}{{if .LongTooFew}}<p class="quiet">After 10 games this page also compares your longer run.</p>
+{{else}}<p>Since you turned this on: {{.LongActual}} from {{.LongGames}} games, predicted {{.LongPredicted}}. With these ratings, chance alone moves that by up to about {{.LongRange}} points either way. Ratings adjust to your results, so over a long time these two numbers stay close for almost everyone.</p>{{end}}{{end}}
+{{if .Following}}<form method="post" action="/following"><input type="hidden" name="on" value="false"><button type="submit">Stop following</button></form>
+{{else}}<p>Turn this on and Zugzwang reads each rated Lichess game after it ends. It never acts during a game.</p>
+<form method="post" action="/following"><input type="hidden" name="on" value="true"><button type="submit">Follow my games</button></form>{{end}}
+{{end}}
+{{end}}

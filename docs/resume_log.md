@@ -79,3 +79,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Python, PySpark, Elo-style rating model, shared random draws across scenarios, player-level Poisson bootstrap, pytest in Docker.
 **Measured:** METRICS.md rows dated 2026-12-22 named "Exploratory, never confirmed: Holdout 2026-11: confirmation, secondary ..." and rows dated 2026-12-23 named "Simulation, not data: ...".
 **Unverified:** Ryan has not reviewed docs/findings.md. The simulation's inputs are assumptions, not fitted to the data.
+
+## 2026-12-23 — z3-s02c-session-coach
+**Built:** A signed-in player can turn following on and see the current session's actual score next to the score the ratings predicted; a test sends games through Kafka and the tracker and reads the page.
+**How:** Go, server-rendered templates with a meta refresh, PostgreSQL (repeatable-read snapshot, row lock on the follow flag), Kafka (franz-go), an independent-game variance range, table tests and tests on real Postgres and Kafka.
+**Measured:** none.
+**Unverified:** no real Lichess game has reached the page; Ryan's check is in the PR.

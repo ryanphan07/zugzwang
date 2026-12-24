@@ -22,6 +22,7 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/importer"
 	"github.com/ryanphan07/zugzwang/internal/importer/importertest"
 	"github.com/ryanphan07/zugzwang/internal/sources"
+	"github.com/ryanphan07/zugzwang/internal/store"
 	"github.com/ryanphan07/zugzwang/internal/store/storetest"
 	"github.com/ryanphan07/zugzwang/internal/testflag"
 )
@@ -56,6 +57,7 @@ type world struct {
 	url     string
 	browser *http.Client
 	db      *pgx.Conn
+	store   *store.Store
 	sites   *importertest.Sites
 	logs    *logBuffer
 
@@ -71,7 +73,7 @@ func newWorld(t *testing.T, owner string) *world {
 	w := &world{t: t, sites: importertest.New(t), logs: &logBuffer{}}
 	w.sites.Override = w.lichess
 	db, conn := storetest.New(t)
-	w.db = conn
+	w.db, w.store = conn, db
 
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug})))

@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{{if .Refresh}}<meta http-equiv="refresh" content="3">{{end}}
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
 <title>{{.Title}}</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
 <a class="brand" href="/">Zugzwang</a>
-<nav>{{if .SignedIn}}<a href="/profile">Your profile</a> {{end}}<a href="/about">About</a></nav>
+<nav>{{if .SignedIn}}<a href="/profile">Your profile</a> <a href="/session">This session</a> {{end}}<a href="/about">About</a></nav>
 </header>
 <main>
 {{template "content" .}}
