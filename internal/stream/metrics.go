@@ -50,13 +50,26 @@ type Metrics struct {
 	lagMax      time.Duration
 	first, last time.Time // the earliest event produced and the latest committed
 
+	// The consumer lag. A tracker runs for months, so the latest and the
+	// largest sample are fixed fields; only a report needs every sample.
 	started    time.Time
-	backlog    []BacklogSample
+	sampledAt  time.Time // the last successful sample; zero before the first
+	backlog    int64
 	backlogMax int64
+	keep       bool
+	series     []BacklogSample
 }
 
 // NewMetrics returns empty Metrics; give it to a Tracker in Options.
 func NewMetrics() *Metrics { return &Metrics{started: time.Now()} }
+
+// KeepSeries keeps every later consumer lag sample for Report. The series grows
+// for as long as the tracker runs, so call it only when a report will be written.
+func (m *Metrics) KeepSeries() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.keep = true
+}
 
 func (m *Metrics) committed(records []*kgo.Record, at time.Time) {
 	m.mu.Lock()
@@ -104,14 +117,17 @@ type BacklogSample struct {
 func (m *Metrics) sample(at time.Time, messages int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.backlog = append(m.backlog, BacklogSample{at.Sub(m.started).Seconds(), messages})
+	m.sampledAt, m.backlog = at, messages
+	if m.keep {
+		m.series = append(m.series, BacklogSample{at.Sub(m.started).Seconds(), messages})
+	}
 	m.backlogMax = max(m.backlogMax, messages)
 }
 
 // SampleBacklog records the group's lag every interval until ctx ends. Kafka's
 // committed offsets are unused, so the lag is the topic's end minus
 // stream_offsets, for all partitions, whichever tracker holds them. A failed
-// read is a missing sample, not an error.
+// read is a missing sample, not an error; the age of the last one shows it.
 func (m *Metrics) SampleBacklog(ctx context.Context, brokers []string, topic string, db *store.Store, every time.Duration) {
 	cl, err := kgo.NewClient(kgo.SeedBrokers(brokers...))
 	if err != nil {
@@ -186,13 +202,19 @@ type Report struct {
 func (m *Metrics) Report(counts Counts) Report {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	r := m.totals(counts)
+	r.ConsumerLag = slices.Clone(m.series)
+	return r
+}
+
+// totals is a Report without the series. The caller holds mu.
+func (m *Metrics) totals(counts Counts) Report {
 	r := Report{
 		Events: m.events,
 		LagSeconds: Quantiles{
 			m.quantile(0.50).Seconds(), m.quantile(0.95).Seconds(), m.quantile(0.99).Seconds(), m.lagMax.Seconds(),
 		},
 		ConsumerLagMax: m.backlogMax,
-		ConsumerLag:    slices.Clone(m.backlog),
 		Counts:         counts,
 	}
 	if span := m.last.Sub(m.first).Seconds(); m.events > 0 && span > 0 {
@@ -204,13 +226,17 @@ func (m *Metrics) Report(counts Counts) Report {
 // WritePrometheus writes the measurements in Prometheus's text format. It is
 // written by hand: a dozen lines of text do not need the client library.
 func (m *Metrics) WritePrometheus(w io.Writer, counts Counts) error {
-	r := m.Report(counts)
 	m.mu.Lock()
+	r := m.totals(counts)
 	sum := m.lagSum.Seconds()
-	var current int64
-	if len(m.backlog) > 0 {
-		current = m.backlog[len(m.backlog)-1].Messages
+	current := m.backlog
+	// time.Since reads the monotonic clock, so setting the wall clock does not
+	// move the age.
+	since := m.sampledAt
+	if since.IsZero() {
+		since = m.started
 	}
+	age := time.Since(since).Seconds()
 	m.mu.Unlock()
 
 	var err error
@@ -239,6 +265,7 @@ func (m *Metrics) WritePrometheus(w io.Writer, counts Counts) error {
 	line("%s_count %d", lag, r.Events)
 	value("zugzwang_tracker_lag_max_seconds", "gauge", "Largest time from produced to committed.", r.LagSeconds.Max)
 	value("zugzwang_tracker_consumer_lag_messages", "gauge", "Messages in the topic not yet applied, at the last sample.", float64(current))
+	value("zugzwang_tracker_consumer_lag_age_seconds", "gauge", "Seconds since the last successful sample of the consumer lag, or since the start.", age)
 	value("zugzwang_tracker_consumer_lag_max_messages", "gauge", "Largest sample of the consumer lag.", float64(r.ConsumerLagMax))
 
 	const outcomes = "zugzwang_tracker_outcomes_total"

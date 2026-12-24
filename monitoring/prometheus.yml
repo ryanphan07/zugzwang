@@ -1,0 +1,15 @@
+# Scrapes the session tracker and loads the alarms of rules.yml. Nothing runs
+# this yet; monitoring/check.sh checks it.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - rules.yml
+
+scrape_configs:
+  - job_name: tracker
+    static_configs:
+      # 9101 is a choice for the later host: run the tracker there with
+      # -metrics-port 9101. It listens on 127.0.0.1 only.
+      - targets: ["127.0.0.1:9101"]

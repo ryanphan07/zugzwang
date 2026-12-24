@@ -2,15 +2,19 @@ package stream
 
 import (
 	"bytes"
+	"context"
 	"math"
 	"math/rand/v2"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+
+	"github.com/ryanphan07/zugzwang/internal/store/storetest"
 )
 
 // Quantiles come from logarithmic buckets: never below the exact value, and at
@@ -110,5 +114,95 @@ func TestMetricsPrometheus(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, &out)
 		}
+	}
+}
+
+// A tracker that runs for months keeps no series, only the latest and largest.
+func TestMetricsKeepSeries(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		m := NewMetrics()
+		if keep {
+			m.KeepSeries()
+		}
+		const n = 100_000
+		for i := range n {
+			m.sample(m.started.Add(time.Duration(i)*time.Second), int64(n-i))
+		}
+		want := 0
+		if keep {
+			want = n
+		}
+		r := m.Report(Counts{})
+		if len(r.ConsumerLag) != want || len(m.series) != want || r.ConsumerLagMax != n {
+			t.Errorf("keep %t: %d samples in the report, %d held, max %d", keep, len(r.ConsumerLag), len(m.series), r.ConsumerLagMax)
+		}
+		if keep && (r.ConsumerLag[0] != BacklogSample{0, n} || r.ConsumerLag[n-1] != BacklogSample{n - 1, 1}) {
+			t.Errorf("first %+v, last %+v", r.ConsumerLag[0], r.ConsumerLag[n-1])
+		}
+		if got := gauge(t, m, "consumer_lag_messages"); got != 1 {
+			t.Errorf("keep %t: latest %g, want 1", keep, got)
+		}
+	}
+}
+
+// gauge reads one of the tracker's metrics from the page.
+func gauge(t *testing.T, m *Metrics, name string) float64 {
+	t.Helper()
+	var out bytes.Buffer
+	if err := m.WritePrometheus(&out, Counts{}); err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(out.String(), "\nzugzwang_tracker_"+name+" ")
+	value, _, _ := strings.Cut(rest, "\n")
+	v, err := strconv.ParseFloat(value, 64)
+	if !ok || err != nil {
+		t.Fatalf("no %s in:\n%s", name, &out)
+	}
+	return v
+}
+
+// The age counts from the start until a sample succeeds, then from that sample.
+// The times are moved back, so nothing sleeps.
+func TestMetricsLagAge(t *testing.T) {
+	const age = "consumer_lag_age_seconds"
+	m := NewMetrics()
+	m.started = m.started.Add(-time.Hour)
+	if got := gauge(t, m, age); got < 3600 || got > 3660 {
+		t.Errorf("no sample yet: %g s, want about an hour", got)
+	}
+	m.sample(time.Now(), 0)
+	if got := gauge(t, m, age); got < 0 || got > 60 {
+		t.Errorf("just sampled: %g s", got)
+	}
+	m.sampledAt = m.sampledAt.Add(-2 * time.Minute) // every sample since has failed
+	if got := gauge(t, m, age); got < 120 || got > 180 {
+		t.Errorf("two minutes without a sample: %g s", got)
+	}
+	m.sample(time.Now(), 0)
+	if got := gauge(t, m, age); got > 60 {
+		t.Errorf("sampled again: %g s", got)
+	}
+}
+
+// With the database gone, the lag on the page stays at its last value and the
+// age says how old that value is.
+func TestMetricsDatabaseClosed(t *testing.T) {
+	db, _ := storetest.New(t)
+	db.Close()
+	m := NewMetrics()
+	m.sample(time.Now(), 0)
+	m.sampledAt = m.sampledAt.Add(-time.Minute)
+	before := gauge(t, m, "consumer_lag_age_seconds")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	// The stored offsets are read first, so no broker is needed.
+	m.SampleBacklog(ctx, []string{"127.0.0.1:1"}, "t", db, 10*time.Millisecond)
+
+	if got := gauge(t, m, "consumer_lag_age_seconds"); got <= before {
+		t.Errorf("age %g s after failed samples, %g s before", got, before)
+	}
+	if got := gauge(t, m, "consumer_lag_messages"); got != 0 {
+		t.Errorf("lag %g, want the last sample's 0", got)
 	}
 }

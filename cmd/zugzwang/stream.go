@@ -81,6 +81,9 @@ func runTracker(ctx context.Context, args []string) error {
 	if *port != 0 || *report != "" {
 		metrics = stream.NewMetrics()
 	}
+	if *report != "" {
+		metrics.KeepSeries()
+	}
 	t := stream.NewSupervisor(stream.Options{
 		Brokers: brokers, Topic: *topic, Group: *group, Store: db,
 		PlayerKey: playerKeys(cfg), Batch: *batch, SessionTimeout: *sessionTimeout, Metrics: metrics,
