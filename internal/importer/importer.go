@@ -6,6 +6,9 @@
 // is asked for. What is stored is therefore always the whole history up to some
 // moment, so a later import starts from the newest stored game, and the one
 // request slot is free between slices.
+//
+// Each waiting or running import also has a row in import_jobs, which outlives
+// the process: Run puts those rows back in the queue after a restart.
 package importer
 
 import (
@@ -18,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +47,11 @@ const (
 	// overlap is how far before the newest stored game an import starts: a game
 	// can start earlier and finish later. The games key drops the repeats.
 	overlap = 24 * time.Hour
+	// maxAttempts is how often a stored import may start without ending, so one
+	// that takes the process down does not do so at every start.
+	maxAttempts = 3
+	// jobTimeout bounds each query about stored imports: a sign-in waits for one.
+	jobTimeout = 2 * time.Second
 )
 
 // State is where an import stands.
@@ -80,7 +89,8 @@ type Options struct {
 	LichessURL    string // empty means the real sites; tests point them at httptest
 	ChessComURL   string
 	Now           func() time.Time
-	SliceGames    int // most games one Lichess request asks for; 0 means 300
+	SliceGames    int           // most games one Lichess request asks for; 0 means 300
+	MaxRunTime    time.Duration // one player's import; 0 means 2 hours
 }
 
 // IsOwner reports whether a Lichess ID is the configured owner's, the only
@@ -129,6 +139,9 @@ func New(ctx context.Context, opts Options) *Importer {
 	if opts.SliceGames <= 0 {
 		opts.SliceGames = sliceGames
 	}
+	if opts.MaxRunTime <= 0 {
+		opts.MaxRunTime = maxRunTime
+	}
 	return &Importer{opts: opts, base: ctx, queue: make(chan *job, maxQueued), jobs: map[string]*job{}}
 }
 
@@ -149,19 +162,121 @@ func (im *Importer) Start(user string, sites ...string) bool {
 		}
 	}
 	im.mu.Lock()
-	defer im.mu.Unlock()
-	if j := im.jobs[user]; j != nil && j.get().Active() {
+	previous := im.jobs[user]
+	if previous != nil && previous.get().Active() {
+		im.mu.Unlock()
 		return true
 	}
-	j := &job{user: user, sites: sites, status: Status{State: Queued}}
-	j.ctx, j.cancel = context.WithCancel(im.base)
+	j := im.newJob(user, sites)
+	im.jobs[user] = j // holds the player's place while the job is stored
+	im.mu.Unlock()
+
+	// Stored before it is queued, so the worker cannot end it first. A failure
+	// only loses the resume after a restart, which must not refuse a sign-in.
+	im.jobQuery("import job not stored", user, func(ctx context.Context) error {
+		return im.opts.Store.AddImportJobs(ctx, user, sites)
+	})
+
+	im.mu.Lock()
+	if im.jobs[user] != j { // Cancel took it: the player's rows go with the user
+		im.mu.Unlock()
+		return true
+	}
 	select {
 	case im.queue <- j:
-		im.jobs[user] = j
+		im.mu.Unlock()
 		return true
 	default:
-		j.cancel()
-		return false
+		im.mu.Unlock()
+	}
+	// The job still holds the player's place, so no newer row is removed here.
+	im.removeJobs(user, sites)
+	j.cancel()
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	if im.jobs[user] == j {
+		if previous != nil {
+			im.jobs[user] = previous
+		} else {
+			delete(im.jobs, user)
+		}
+	}
+	return false
+}
+
+func (im *Importer) newJob(user string, sites []string) *job {
+	j := &job{user: user, sites: sites, status: Status{State: Queued}}
+	j.ctx, j.cancel = context.WithCancel(im.base)
+	return j
+}
+
+// jobQuery runs one query about stored imports and logs its failure. It does not
+// end with the server or with an import's time limit: a finished import's row
+// must still be removed, and a sign-in during shutdown still stored.
+func (im *Importer) jobQuery(failure, user string, query func(context.Context) error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(im.base), jobTimeout)
+	defer cancel()
+	if err := query(ctx); err != nil {
+		slog.Error(failure, "error", scrub(err, user))
+	}
+}
+
+func (im *Importer) removeJobs(user string, sites []string) {
+	im.jobQuery("import job not removed", user, func(ctx context.Context) error {
+		return im.opts.Store.RemoveImportJobs(ctx, user, sites)
+	})
+}
+
+// restore puts the imports stored by an earlier process back in the queue, in
+// their old order. It runs on the worker's goroutine before the first job, so no
+// job is running and it may still add sites to one that Start has just made.
+func (im *Importer) restore() {
+	ctx, cancel := context.WithTimeout(im.base, jobTimeout)
+	defer cancel()
+	stored, err := im.opts.Store.ImportJobs(ctx)
+	if err != nil {
+		slog.Error("stored imports not read", "error", err)
+		return
+	}
+	restored, dropped, left := 0, 0, 0
+	for _, st := range stored {
+		var sites, drop []string
+		for i, s := range st.Sites {
+			if st.Attempts[i] >= maxAttempts || (s == history.SiteChessCom && !im.opts.IsOwner(st.UserID)) {
+				drop = append(drop, s)
+			} else {
+				sites = append(sites, s)
+			}
+		}
+		if len(drop) > 0 {
+			im.removeJobs(st.UserID, drop)
+			dropped += len(drop)
+		}
+		if len(sites) == 0 {
+			continue
+		}
+		im.mu.Lock()
+		if j := im.jobs[st.UserID]; j != nil { // a Start got there first: one job, every site
+			for _, s := range sites {
+				if !slices.Contains(j.sites, s) {
+					j.sites = slices.Concat(j.sites, []string{s})
+				}
+			}
+		} else {
+			j := im.newJob(st.UserID, sites)
+			select {
+			case im.queue <- j:
+				im.jobs[st.UserID] = j
+				restored++
+			default:
+				j.cancel()
+				left++
+			}
+		}
+		im.mu.Unlock()
+	}
+	if restored+dropped+left > 0 {
+		slog.Info("stored imports", "restored", restored, "sites_given_up", dropped, "left_stored", left)
 	}
 }
 
@@ -192,6 +307,9 @@ func (im *Importer) Run() error {
 	if err := os.RemoveAll(im.dir()); err != nil {
 		return fmt.Errorf("clear old downloads: %w", err)
 	}
+	if im.base.Err() == nil {
+		im.restore()
+	}
 	for {
 		select {
 		case <-im.base.Done():
@@ -206,7 +324,13 @@ func (im *Importer) dir() string { return filepath.Join(im.opts.DataDir, "import
 
 func (im *Importer) run(j *job) {
 	defer j.cancel()
-	ctx, cancel := context.WithTimeout(j.ctx, maxRunTime)
+	if j.ctx.Err() != nil { // cancelled or shutting down before it started: not an attempt
+		return
+	}
+	im.jobQuery("import attempt not counted", j.user, func(ctx context.Context) error {
+		return im.opts.Store.CountImportAttempt(ctx, j.user, j.sites)
+	})
+	ctx, cancel := context.WithTimeout(j.ctx, im.opts.MaxRunTime)
 	defer cancel()
 	done := Status{State: Finished, Err: map[string]string{}}
 	type target struct{ site, name, account string }
@@ -234,6 +358,12 @@ func (im *Importer) run(j *job) {
 			continue
 		}
 		slog.Info("import finished", "site", s.site, "slices", slices, "rows", rows, "rows_added", added, "duration", time.Since(start).Round(time.Millisecond))
+	}
+	// A shutdown keeps the rows for the next process, and a cancelled job's
+	// player is gone, rows and all. They are removed before the status says
+	// Finished, after which a new Start may store them again.
+	if j.ctx.Err() == nil {
+		im.removeJobs(j.user, j.sites)
 	}
 	j.set(done)
 }
