@@ -1,0 +1,9 @@
+# Loads monitoring/dashboard.json, which the container writes to this directory.
+# Changes made in the browser are not kept: edit the file.
+apiVersion: 1
+providers:
+  - name: zugzwang
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /tmp/dashboards

@@ -76,6 +76,15 @@ type Status struct {
 // Active reports whether the page should keep refreshing.
 func (s Status) Active() bool { return s.State == Queued || s.State == Running }
 
+// Stats is what the site's metrics page says about imports. It names no player.
+type Stats struct {
+	Waiting, Running int   // players
+	Failed           int64 // imports of one site that ended in an error, since the start
+	// Idle is the time since the worker last made progress while an import
+	// waits or runs, and 0 with none.
+	Idle time.Duration
+}
+
 // Options configures an Importer.
 type Options struct {
 	Store   *store.Store
@@ -105,6 +114,7 @@ type job struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	bytes  atomic.Int64
+	queued time.Time
 
 	mu     sync.Mutex
 	status Status
@@ -130,8 +140,11 @@ type Importer struct {
 	base  context.Context // the server's context: an import outlives the request that started it
 	queue chan *job
 
-	mu   sync.Mutex
-	jobs map[string]*job // each player's latest job
+	failed atomic.Int64
+
+	mu      sync.Mutex
+	jobs    map[string]*job // each player's latest job
+	stepped time.Time       // when the worker last made progress
 }
 
 // New returns an Importer whose jobs end when ctx does.
@@ -205,7 +218,7 @@ func (im *Importer) Start(user string, sites ...string) bool {
 }
 
 func (im *Importer) newJob(user string, sites []string) *job {
-	j := &job{user: user, sites: sites, status: Status{State: Queued}}
+	j := &job{user: user, sites: sites, queued: time.Now(), status: Status{State: Queued}}
 	j.ctx, j.cancel = context.WithCancel(im.base)
 	return j
 }
@@ -290,6 +303,44 @@ func (im *Importer) Status(user string) Status {
 	return Status{}
 }
 
+// Stats counts the waiting, running and failed imports.
+func (im *Importer) Stats() Stats {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	s := Stats{Failed: im.failed.Load()}
+	var oldest time.Time
+	for _, j := range im.jobs {
+		switch j.get().State {
+		case Queued:
+			s.Waiting++
+		case Running:
+			s.Running++
+		default:
+			continue
+		}
+		if oldest.IsZero() || j.queued.Before(oldest) {
+			oldest = j.queued
+		}
+	}
+	if !oldest.IsZero() {
+		// The later of the two: a job queued into an empty importer is not
+		// late by however long nothing was asked of it.
+		since := im.stepped
+		if oldest.After(since) {
+			since = oldest
+		}
+		s.Idle = time.Since(since)
+	}
+	return s
+}
+
+// step records that the worker has made progress.
+func (im *Importer) step() {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	im.stepped = time.Now()
+}
+
 // Cancel stops and forgets the player's import. It does not wait: the import
 // cannot write after the player's user row is gone (foreign keys, D79).
 func (im *Importer) Cancel(user string) {
@@ -330,6 +381,8 @@ func (im *Importer) run(j *job) {
 	im.jobQuery("import attempt not counted", j.user, func(ctx context.Context) error {
 		return im.opts.Store.CountImportAttempt(ctx, j.user, j.sites)
 	})
+	im.step()
+	defer im.step()
 	ctx, cancel := context.WithTimeout(j.ctx, im.opts.MaxRunTime)
 	defer cancel()
 	done := Status{State: Finished, Err: map[string]string{}}
@@ -353,6 +406,7 @@ func (im *Importer) run(j *job) {
 			break
 		}
 		if err != nil {
+			im.failed.Add(1)
 			done.Err[s.site] = message(err, s.name)
 			slog.Error("import failed", "site", s.site, "slices", slices, "rows_added", added, "error", scrub(err, j.user, s.account), "duration", time.Since(start).Round(time.Millisecond))
 			continue
@@ -394,6 +448,9 @@ func (im *Importer) site(ctx context.Context, j *job, site, name, account string
 		slices++
 		n, last, err := im.slice(ctx, j, name, opts)
 		added += n
+		if err == nil {
+			im.step()
+		}
 		if errors.Is(err, parse.ErrNoGames) { // no games, or no more: not a failure
 			break
 		}

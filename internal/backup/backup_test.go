@@ -3,6 +3,7 @@ package backup_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -255,5 +256,32 @@ func TestUploadUnconfirmed(t *testing.T) {
 	defer srv.Close()
 	if err := upload(t, srv.URL, files(t, 100)); err == nil {
 		t.Fatal("a wrong checksum passed")
+	}
+}
+
+func TestRecordSuccess(t *testing.T) {
+	dir := t.TempDir()
+	for _, at := range []int64{1_800_000_000, 1_800_086_400} { // the second replaces the first
+		if err := backup.RecordSuccess(dir, time.Unix(at, 0)); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, backup.TextfileName)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("\nzugzwang_backup_last_success_timestamp_seconds %d\n", at)
+		if !strings.HasSuffix(string(data), want) {
+			t.Errorf("file is %q, want it to end with %q", data, want)
+		}
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+			t.Errorf("node_exporter's user cannot read it: %v %v", info.Mode(), err)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*")); len(left) != 1 {
+		t.Errorf("files left behind: %v", left)
+	}
+	if err := backup.RecordSuccess(filepath.Join(dir, "absent"), time.Now()); err == nil {
+		t.Error("a missing directory is not an error")
 	}
 }

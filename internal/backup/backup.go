@@ -29,6 +29,31 @@ type Uploader interface {
 	PutChecked(ctx context.Context, name string, f *os.File) (int64, error)
 }
 
+// TextfileName is the file RecordSuccess writes: node_exporter's textfile
+// collector reads every *.prom file of its directory.
+const TextfileName = "zugzwang_backup.prom"
+
+// RecordSuccess writes the time of a finished upload into dir, for the alarm on
+// a missing backup. It replaces the file in one step, so a scrape never reads a
+// half-written one, and makes it readable by node_exporter's own user.
+func RecordSuccess(dir string, at time.Time) error {
+	const name = "zugzwang_backup_last_success_timestamp_seconds"
+	text := fmt.Sprintf("# HELP %s When the last database backup was uploaded.\n# TYPE %s gauge\n%s %d\n", name, name, name, at.Unix())
+	f, err := os.CreateTemp(dir, "backup-*.tmp")
+	if err != nil {
+		return fmt.Errorf("record backup: %w", err)
+	}
+	defer os.Remove(f.Name()) // gone already after the rename
+	_, err = f.WriteString(text)
+	if err = errors.Join(err, f.Chmod(0o644), f.Close()); err != nil {
+		return fmt.Errorf("record backup: %w", err)
+	}
+	if err := os.Rename(f.Name(), filepath.Join(dir, TextfileName)); err != nil {
+		return fmt.Errorf("record backup: %w", err)
+	}
+	return nil
+}
+
 // Upload sends the one dump in dir and its .tables file, then removes both,
 // whether or not it succeeded: they are a copy of the database on a disk that
 // nothing else cleans. The dump goes last, so an interrupted run never leaves a

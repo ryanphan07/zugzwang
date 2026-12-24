@@ -296,3 +296,47 @@ func TestNonOwnerCannotStartChessCom(t *testing.T) {
 		t.Errorf("a refused Start left state %v and calls %v", s.State, e.sites.Paths())
 	}
 }
+
+// The metrics page's numbers: who waits, who runs, how long nothing has moved
+// and how many imports failed.
+func TestStats(t *testing.T) {
+	e := setup(t, "")
+	entered, release := make(chan struct{}, 2), make(chan struct{})
+	e.sites.Override = func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.Contains(r.URL.Path, "/slow") {
+			return false
+		}
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusNotFound) // a 5xx would be retried after 5 s and 15 s
+		return true
+	}
+	if s := e.im.Stats(); s != (importer.Stats{}) {
+		t.Errorf("before any import: %+v", s)
+	}
+	e.signIn(t, "slow")
+	e.signIn(t, me)
+	e.im.Start("slow")
+	<-entered
+	e.im.Start(me)
+	before := e.im.Stats()
+	time.Sleep(20 * time.Millisecond)
+	s := e.im.Stats()
+	if s.Waiting != 1 || s.Running != 1 || s.Failed != 0 {
+		t.Errorf("with one running and one behind it: %+v", s)
+	}
+	if s.Idle < before.Idle+20*time.Millisecond {
+		t.Errorf("idle went from %s to %s while nothing moved", before.Idle, s.Idle)
+	}
+	close(release)
+	e.wait(t, me)
+	if s := e.im.Stats(); s != (importer.Stats{Failed: 1}) {
+		t.Errorf("after both ended, one in an error: %+v", s)
+	}
+}

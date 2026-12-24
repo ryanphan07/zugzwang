@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -25,7 +27,15 @@ var lichessBaseURL = history.LichessBaseURL
 // runServe wires the site together (D78-D80). One sources.Client is shared by
 // sign-in, imports and the follower, so the whole process sends one request at
 // a time (D2).
-func runServe(ctx context.Context) (err error) {
+//
+// With -metrics-port it also serves /metrics, on 127.0.0.1 only and on a
+// listener of its own, so the site's public port never has it.
+func runServe(ctx context.Context, args []string) (err error) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	port := fs.Int("metrics-port", 0, "serve /metrics on 127.0.0.1 at this port; 0 means off")
+	if err := fs.Parse(args); err != nil || !validPort(*port) || fs.NArg() > 0 {
+		return errUsage
+	}
 	cfg, err := config.Load(".env")
 	if err != nil {
 		return err
@@ -80,12 +90,22 @@ func runServe(ctx context.Context) (err error) {
 		err = errors.Join(err, <-worker)
 	}()
 
+	var metrics *web.Metrics
+	if *port != 0 {
+		metrics = web.NewMetrics()
+		_, stop, err := localServer(*port, web.MetricsHandler(metrics, siteGauges(db, im, follower)))
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
+
 	handler, err := web.New(web.Options{
 		Store: db, Importer: im, Sealer: sealer, BaseURL: cfg.BaseURL,
 		Lichess: auth.NewLichess(lichessBaseURL, cfg.BaseURL, client),
 		Cookies: &auth.Cookies{Sealer: sealer, Secure: strings.HasPrefix(cfg.BaseURL, "https://"), Now: time.Now},
 		IsOwner: opts.IsOwner, OwnerChessCom: cfg.ChessComUser,
-		FollowState: follower.State, BehindCloudFront: cloudFront,
+		FollowState: follower.State, BehindCloudFront: cloudFront, Metrics: metrics,
 	})
 	if err != nil {
 		return err
@@ -94,4 +114,21 @@ func runServe(ctx context.Context) (err error) {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
+}
+
+// scrapeWait bounds the one query of a scrape, so a stalled database still lets
+// the other numbers through.
+const scrapeWait = 2 * time.Second
+
+// siteGauges reads what the metrics page says besides the request counts.
+func siteGauges(db *store.Store, im *importer.Importer, follower *siteFollower) func(*http.Request) web.Gauges {
+	return func(r *http.Request) web.Gauges {
+		g := web.Gauges{Imports: im.Stats(), Streams: follower.Open(), Pool: db.PoolStats()}
+		ctx, cancel := context.WithTimeout(r.Context(), scrapeWait)
+		defer cancel()
+		if n, err := db.Accounts(ctx); err == nil {
+			g.Players = &n
+		}
+		return g
+	}
 }

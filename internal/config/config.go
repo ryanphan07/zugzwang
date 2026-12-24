@@ -37,6 +37,10 @@ type Config struct {
 	KafkaBrokers  string // ZZ_KAFKA_BROKERS, comma-separated host:port, for serve, tracker and replay-games
 	FollowMax     string // ZZ_FOLLOW_MAX, the most players follow streams at once
 	CloudFront    string // ZZ_BEHIND_CLOUDFRONT, true when only CloudFront can reach serve
+
+	// BackupMetricsDir is ZZ_BACKUP_METRICS_DIR, where backup-upload notes when
+	// it last succeeded; empty writes nothing.
+	BackupMetricsDir string
 }
 
 // Load reads envFile (if it exists) into the process environment without
@@ -62,6 +66,8 @@ func Load(envFile string) (Config, error) {
 		KafkaBrokers:  os.Getenv("ZZ_KAFKA_BROKERS"),
 		FollowMax:     os.Getenv("ZZ_FOLLOW_MAX"),
 		CloudFront:    os.Getenv("ZZ_BEHIND_CLOUDFRONT"),
+
+		BackupMetricsDir: os.Getenv("ZZ_BACKUP_METRICS_DIR"),
 	}
 	if c.DataDir == "" {
 		c.DataDir = "./data"

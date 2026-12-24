@@ -79,6 +79,19 @@ func (f *Follower) State(user string) State {
 	return f.states[user]
 }
 
+// Open is the number of event streams open right now.
+func (f *Follower) Open() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, st := range f.states {
+		if st == Connected {
+			n++
+		}
+	}
+	return n
+}
+
 func (f *Follower) setState(user string, st State) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

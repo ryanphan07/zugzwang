@@ -11,6 +11,8 @@ name: Terraform
 # otherwise a deploy would stop the old site and wait for a missing image.
 # The Glue job's script and package are watched too (D52): apply uploads them
 # to s3://zz-glue-*/scripts/, so Glue runs the code on main.
+# monitoring/ is watched too: the live host's monitoring task definitions carry
+# those files (live_monitoring.tf).
 # The engine image's sources are watched too (D63): the zz-engine function
 # names its image by the commit that last changed them. Apply creates the
 # zz-engine repository first, pushes that image, then applies the function,
@@ -23,6 +25,7 @@ on:
   pull_request:
     paths:
       - "infra/**"
+      - "monitoring/**"
       - ".github/workflows/terraform.yml"
       - "cmd/**"
       - "internal/**"
@@ -40,6 +43,7 @@ on:
     branches: [main]
     paths:
       - "infra/main/**"
+      - "monitoring/**"
       - "cmd/**"
       - "internal/**"
       - "go.mod"

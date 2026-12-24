@@ -1,5 +1,6 @@
-# Scrapes the session tracker and loads the alarms of rules.yml. Nothing runs
-# this yet; monitoring/check.sh checks it.
+# What the live host's Prometheus scrapes and where its alarms go
+# (infra/main/live_monitoring.tf passes this file and rules.yml to it). Every
+# target is on 127.0.0.1. monitoring/check.sh checks both files.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -7,9 +8,22 @@ global:
 rule_files:
   - rules.yml
 
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:9095"]
+
 scrape_configs:
+  # The session tracker: `zugzwang tracker -metrics-port 9101`.
   - job_name: tracker
     static_configs:
-      # 9101 is a choice for the later host: run the tracker there with
-      # -metrics-port 9101. It listens on 127.0.0.1 only.
       - targets: ["127.0.0.1:9101"]
+  # The site: `zugzwang serve -metrics-port 9102`.
+  - job_name: site
+    static_configs:
+      - targets: ["127.0.0.1:9102"]
+  # node_exporter: the host's memory, CPU, swap and disks, and the time of the
+  # last backup.
+  - job_name: node
+    static_configs:
+      - targets: ["127.0.0.1:9100"]

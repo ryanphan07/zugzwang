@@ -39,7 +39,7 @@ const usage = `usage:
   zugzwang reconcile -in DIR -month YYYY-MM
   zugzwang label -in DIR -out DIR [-workers n] [-limit n] [-site chesscom|lichess]
   zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket zz-data-... [-concurrency n] [-holdout]
-  zugzwang serve     (the site, and followed players' finished Lichess games into Kafka; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
+  zugzwang serve [-metrics-port p]     (the site, and followed players' finished Lichess games into Kafka; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
   zugzwang tracker [-group name] [-topic name] [-batch n] [-session-timeout d] [-metrics-port p] [-report file]     (scores games from Kafka into Postgres)
   zugzwang replay-games -in DIR -user LICHESS_ID [-site lichess|chesscom] [-topic name]     (a signed-in player's games into Kafka)
   zugzwang backup-upload     (the dump in ZZ_BACKUP_DIR into ZZ_BACKUP_BUCKET; the live host's backup task)
@@ -84,10 +84,7 @@ func run(ctx context.Context, args []string) error {
 	case "engine-run":
 		return runEngineRun(ctx, args[1:])
 	case "serve":
-		if len(args) > 1 {
-			return errUsage
-		}
-		return runServe(ctx)
+		return runServe(ctx, args[1:])
 	case "tracker":
 		return runTracker(ctx, args[1:])
 	case "replay-games":

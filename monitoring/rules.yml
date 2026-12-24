@@ -1,5 +1,7 @@
-# Alarms for the session tracker (internal/stream/metrics.go), tested by
-# rules_test.yml. Nothing sends them anywhere yet.
+# The live host's alarms, tested by rules_test.yml. Alertmanager emails each one
+# with its summary and first_look (alertmanager.yml.tftpl).
+# tracker: internal/stream/metrics.go. site: internal/web/metrics.go.
+# host: node_exporter, and internal/backup for the time of the last backup.
 groups:
   - name: tracker
     rules:
@@ -30,3 +32,64 @@ groups:
         annotations:
           summary: The tracker rejected a message in the last hour.
           first_look: Read the reason and time of the newest rows of the stream_rejects table in Postgres.
+
+  - name: site
+    rules:
+      - alert: SiteDown
+        expr: up{job="site"} == 0
+        for: 2m
+        annotations:
+          summary: Prometheus cannot reach the site.
+          first_look: See whether the zz-live-site service has a running task, and read its last lines in the log group /zz/live.
+
+      - alert: SiteErrors
+        expr: sum(rate(zugzwang_site_requests_total{status=~"5.."}[5m])) / sum(rate(zugzwang_site_requests_total[5m])) > 0.05
+        for: 10m
+        annotations:
+          summary: More than 5 % of the site's requests have failed for 10 minutes.
+          first_look: Open the dashboard to see which page fails, then search the site's log for "level=ERROR" and "level=WARN".
+
+      - alert: ImportsStuck
+        expr: zugzwang_site_import_idle_seconds > 900
+        for: 1m
+        annotations:
+          summary: An import is waiting or running and none has made progress for 15 minutes.
+          first_look: Search the site's log for "import", then see whether Lichess answers. A restart of the site queues the imports again.
+
+  - name: host
+    rules:
+      # NoBackup: the last backup is old. NoBackupRecorded: there has never been
+      # one to be old; it also fires when node_exporter is gone.
+      - alert: NoBackup
+        expr: time() - zugzwang_backup_last_success_timestamp_seconds > 26 * 3600
+        annotations:
+          summary: The database has not been backed up for over 26 hours.
+          first_look: Search the log group /zz/live for streams starting backup/, newest first.
+      - alert: NoBackupRecorded
+        expr: absent(zugzwang_backup_last_success_timestamp_seconds)
+        for: 26h
+        annotations:
+          summary: No backup of the database has been recorded for 26 hours.
+          first_look: Search the log group /zz/live for streams starting backup/, newest first.
+
+      - alert: DiskAlmostFull
+        expr: 1 - node_filesystem_avail_bytes{job="node"} / node_filesystem_size_bytes{job="node"} > 0.8
+        for: 10m
+        annotations:
+          summary: A disk of the host is over 80 % full.
+          first_look: The mountpoint label says which. /disk/data holds Postgres, Kafka and Prometheus; /disk/root holds images, logs and swap.
+
+      - alert: MemoryAlmostFull
+        expr: node_memory_MemAvailable_bytes{job="node"} / node_memory_MemTotal_bytes{job="node"} < 0.1
+        for: 10m
+        annotations:
+          summary: The host has less than 10 % of its memory available.
+          first_look: Open the dashboard's memory and swap panel, then `docker stats` on the host through Session Manager.
+
+      # Without these numbers the two alarms above cannot fire.
+      - alert: HostNumbersMissing
+        expr: up{job="node"} == 0
+        for: 5m
+        annotations:
+          summary: Prometheus cannot reach node_exporter, so disk, memory and backup alarms are blind.
+          first_look: See whether the zz-live-node-exporter service has a running task.

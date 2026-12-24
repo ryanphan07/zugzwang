@@ -44,10 +44,15 @@ locals {
       environment = [
         { name = "ZZ_BACKUP_DIR", value = "/backup" },
         { name = "ZZ_BACKUP_BUCKET", value = join("", aws_s3_bucket.backup[*].bucket) },
+        # For the alarm on a missing backup (live_monitoring.tf).
+        { name = "ZZ_BACKUP_METRICS_DIR", value = "/metrics" },
         { name = "AWS_REGION", value = var.region },
         { name = "GOMEMLIMIT", value = "100MiB" },
       ]
-      mountPoints       = [{ sourceVolume = "backup", containerPath = "/backup", readOnly = false }]
+      mountPoints = [
+        { sourceVolume = "backup", containerPath = "/backup", readOnly = false },
+        { sourceVolume = "metrics", containerPath = "/metrics", readOnly = false },
+      ]
       memoryReservation = 64
       memory            = 128
     },
@@ -204,6 +209,12 @@ resource "aws_ecs_task_definition" "backup" {
   # Docker's own volume, gone with the stopped task.
   volume {
     name = "backup"
+  }
+
+  # Only the time of the last success goes here, for node_exporter.
+  volume {
+    name      = "metrics"
+    host_path = local.backup_metrics_path
   }
 }
 

@@ -90,11 +90,16 @@ func validPort(p int) bool { return p >= 0 && p <= 65535 }
 // metricsServer serves the tracker's /metrics, and Go's /debug/pprof, on
 // 127.0.0.1 until stop is called. Port 0 takes a free one.
 func metricsServer(port int, m *stream.Metrics, counts func() stream.Counts) (addr net.Addr, stop func(), err error) {
+	return localServer(port, metricsHandler(m, counts))
+}
+
+// localServer serves h on 127.0.0.1 until stop is called.
+func localServer(port int, h http.Handler) (addr net.Addr, stop func(), err error) {
 	listener, err := net.Listen("tcp", net.JoinHostPort(metricsHost, strconv.Itoa(port)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("metrics: %w", err)
 	}
-	srv := &http.Server{Handler: metricsHandler(m, counts), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

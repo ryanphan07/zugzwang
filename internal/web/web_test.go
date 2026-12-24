@@ -471,3 +471,25 @@ func TestPagesSayHowLongBackupsLast(t *testing.T) {
 		}
 	}
 }
+
+func TestSignInsAreCounted(t *testing.T) {
+	m := NewMetrics()
+	w := newWorld(t, "", func(o *Options) { o.Metrics = m })
+	w.get("/auth/login")
+	w.profile()
+	_, text := scrape(t, MetricsHandler(m, func(*http.Request) Gauges { return Gauges{} }), "/metrics")
+	for _, want := range []string{
+		"zugzwang_site_signins_started_total 1\n",
+		"zugzwang_site_signins_finished_total 1\n",
+		`zugzwang_site_requests_total{page="GET /auth/callback",status="303"} 1`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+	for _, secret := range []string{me, code, "lio_"} {
+		if strings.Contains(text, secret) {
+			t.Errorf("the metrics hold %q", secret)
+		}
+	}
+}
