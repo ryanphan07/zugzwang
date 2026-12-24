@@ -93,14 +93,22 @@ func (s *Store) Migrate(ctx context.Context) (int, error) {
 	return applied, nil
 }
 
-// SignIn creates the user if needed, stores the encrypted token and opens a
-// session. It returns the token it replaced, or nil, so the caller can revoke it.
+// SignIn creates the user if needed (counting a new one in signup_days), stores
+// the encrypted token and opens a session. It returns the token it replaced, or nil, so the caller can revoke it.
 func (s *Store) SignIn(ctx context.Context, userID string, sealedToken, sessionHash []byte, expires time.Time) (replaced []byte, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO users (lichess_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID); err != nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO users (lichess_id) VALUES ($1) ON CONFLICT DO NOTHING`, userID)
+		if err != nil {
 			return err
 		}
-		err := tx.QueryRow(ctx, `SELECT sealed FROM tokens WHERE user_id = $1 FOR UPDATE`, userID).Scan(&replaced)
+		if tag.RowsAffected() == 1 { // a new user: count it, naming nobody
+			// now() is the transaction's start, the same instant as users.created_at.
+			if _, err := tx.Exec(ctx, `INSERT INTO signup_days (day, players) VALUES ((now() AT TIME ZONE 'UTC')::date, 1)
+				ON CONFLICT (day) DO UPDATE SET players = signup_days.players + 1`); err != nil {
+				return err
+			}
+		}
+		err = tx.QueryRow(ctx, `SELECT sealed FROM tokens WHERE user_id = $1 FOR UPDATE`, userID).Scan(&replaced)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
