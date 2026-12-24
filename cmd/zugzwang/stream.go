@@ -57,7 +57,8 @@ func playerKeys(cfg config.Config) func(userID, site string) (string, bool) {
 
 // runTracker scores games until it is told to stop. SIGTERM ends it cleanly:
 // the batch in progress commits and the group hears that it left. It prints
-// counts only. With -report or -metrics-port it also measures lag and throughput.
+// counts only. It waits out a database or broker outage and stops on any other
+// error. With -report or -metrics-port it also measures lag and throughput.
 func runTracker(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("tracker", flag.ContinueOnError)
 	group := fs.String("group", "zz-tracker", "Kafka consumer group; trackers in one group share the partitions")
@@ -80,7 +81,7 @@ func runTracker(ctx context.Context, args []string) error {
 	if *port != 0 || *report != "" {
 		metrics = stream.NewMetrics()
 	}
-	t := stream.NewTracker(stream.Options{
+	t := stream.NewSupervisor(stream.Options{
 		Brokers: brokers, Topic: *topic, Group: *group, Store: db,
 		PlayerKey: playerKeys(cfg), Batch: *batch, SessionTimeout: *sessionTimeout, Metrics: metrics,
 	})
