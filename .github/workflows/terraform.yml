@@ -6,7 +6,9 @@ name: Terraform
 # environment, which waits for Ryan's approval. No long-lived AWS keys:
 # both roles are assumed with GitHub's OIDC token.
 # Parser sources are watched too (D45): the parse task definition names the
-# image by the commit that last changed them, and apply pushes that image.
+# image by the commit that last changed them. The live host's site and tracker
+# run that image too, so apply pushes it before the task definitions change:
+# otherwise a deploy would stop the old site and wait for a missing image.
 # The Glue job's script and package are watched too (D52): apply uploads them
 # to s3://zz-glue-*/scripts/, so Glue runs the code on main.
 # The engine image's sources are watched too (D63): the zz-engine function
@@ -15,8 +17,8 @@ name: Terraform
 # because Lambda checks the image when the function is created.
 # The Spark image's sources are watched too (D69): the zz-spark task
 # definition names its image by the commit that last changed them; apply
-# creates the zz-spark repository with the engine's, pushes that image, then
-# applies the task definition.
+# creates all three repositories first, pushes that image, then applies the
+# task definition.
 on:
   pull_request:
     paths:
@@ -238,16 +240,18 @@ jobs:
       # repository is applied on its own first (a no-op once it exists) and
       # the engine image is pushed before the full plan. D69: the zz-spark
       # repository is applied in the same step and its image pushed next, so
-      # the task definition never names an image that is not there.
-      - name: Engine and Spark repositories first
+      # the task definition never names an image that is not there. zz-parser is
+      # the same: ECS stops the old site before it pulls the new image.
+      - name: Image repositories first
         env:
           ACCOUNT_ID: ${{ steps.aws.outputs.aws-account-id }}
         run: |
           : "${ACCOUNT_ID:?account ID missing; refusing to publish an unmasked plan}"
           terraform plan -no-color -target=aws_ecr_repository.engine -target=aws_ecr_lifecycle_policy.engine \
-            -target=aws_ecr_repository.spark -target=aws_ecr_lifecycle_policy.spark -out=ecrplan
+            -target=aws_ecr_repository.spark -target=aws_ecr_lifecycle_policy.spark \
+            -target=aws_ecr_repository.parser -target=aws_ecr_lifecycle_policy.parser -out=ecrplan
           {
-            echo '### terraform apply, engine and Spark repositories only (infra/main)'
+            echo '### terraform apply, image repositories only (infra/main)'
             echo '```'
             terraform show -no-color ecrplan | sed "s/${ACCOUNT_ID}/<account>/g"
             echo '```'
@@ -283,6 +287,18 @@ jobs:
             --target task -t "$repo_uri:$TF_VAR_spark_image_tag" spark
           docker push "$repo_uri:$TF_VAR_spark_image_tag"
           docker logout "${repo_uri%%/*}"
+      - name: Build and push the parser image
+        working-directory: .
+        run: |
+          repo_uri=$(aws ecr describe-repositories --repository-names zz-parser --query 'repositories[0].repositoryUri' --output text)
+          if aws ecr describe-images --repository-name zz-parser --image-ids imageTag="$TF_VAR_parser_image_tag" >/dev/null 2>&1; then
+            echo "zz-parser:$TF_VAR_parser_image_tag already pushed"
+            exit 0
+          fi
+          aws ecr get-login-password | docker login --username AWS --password-stdin "${repo_uri%%/*}"
+          docker build --build-arg VERSION="$TF_VAR_parser_image_tag" -t "$repo_uri:$TF_VAR_parser_image_tag" .
+          docker push "$repo_uri:$TF_VAR_parser_image_tag"
+          docker logout "${repo_uri%%/*}"
       - run: terraform plan -no-color -out=tfplan
       - name: Plan to job summary
         env:
@@ -296,18 +312,3 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - run: terraform apply -no-color tfplan
-      # After apply, so the first run creates the repository before pushing.
-      # Tags are immutable (D38): an image already pushed for this commit is
-      # kept, never rebuilt.
-      - name: Build and push the parser image
-        working-directory: .
-        run: |
-          repo_uri=$(aws ecr describe-repositories --repository-names zz-parser --query 'repositories[0].repositoryUri' --output text)
-          if aws ecr describe-images --repository-name zz-parser --image-ids imageTag="$TF_VAR_parser_image_tag" >/dev/null 2>&1; then
-            echo "zz-parser:$TF_VAR_parser_image_tag already pushed"
-            exit 0
-          fi
-          aws ecr get-login-password | docker login --username AWS --password-stdin "${repo_uri%%/*}"
-          docker build --build-arg VERSION="$TF_VAR_parser_image_tag" -t "$repo_uri:$TF_VAR_parser_image_tag" .
-          docker push "$repo_uri:$TF_VAR_parser_image_tag"
-          docker logout "${repo_uri%%/*}"
