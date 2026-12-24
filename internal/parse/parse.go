@@ -41,6 +41,10 @@ type Options struct {
 	// MaxErrorShare is the largest share of games read that may fail to parse
 	// before File fails and leaves its output unchanged. The zero value allows none.
 	MaxErrorShare float64
+	// AllowErrors lets a run through with up to this many parse errors, whatever
+	// their share, if at least one game parsed. A share of a small input would let
+	// one bad game fail it (history's slices).
+	AllowErrors int
 	// Normalize, if set, adjusts each parsed game before rows are built (the
 	// Chess.com reader sets the game ID and maps headers to Lichess's vocabulary).
 	// An error counts as a parse error. Lichess input leaves it nil.
@@ -131,7 +135,7 @@ func ToDir(ctx context.Context, r io.Reader, outDir string, opts Options) (Stats
 	if err != nil {
 		return stats, err
 	}
-	if err := checkErrors(stats, opts.MaxErrorShare); err != nil {
+	if err := checkErrors(stats, opts); err != nil {
 		return stats, err // the deferred Abort keeps the earlier output
 	}
 	return stats, out.Commit()
@@ -175,7 +179,7 @@ func ToStore(ctx context.Context, r io.Reader, store s3sink.Store, opts Options)
 	if err != nil {
 		return stats, err
 	}
-	if err := checkErrors(stats, opts.MaxErrorShare); err != nil {
+	if err := checkErrors(stats, opts); err != nil {
 		return stats, err
 	}
 	if err := out.Commit(); err != nil {
@@ -239,14 +243,18 @@ func writeStats(outDir string, st Stats) error {
 // broken download (D27); a player with no rated games looks the same.
 var ErrNoGames = errors.New("read 0 games")
 
-// checkErrors fails a run that read no games, or whose parse errors exceed the
-// allowed share of games read: both mean the input or the parser is broken.
-func checkErrors(st Stats, maxShare float64) error {
+// checkErrors fails a run that read no games, or whose parse errors exceed both
+// the allowed count and the allowed share of games read: each means the input or
+// the parser is broken.
+func checkErrors(st Stats, opts Options) error {
 	if st.GamesRead == 0 {
 		return ErrNoGames
 	}
-	if share := float64(st.ParseErrors) / float64(st.GamesRead); share > maxShare {
-		return fmt.Errorf("%d of %d games failed to parse, more than the allowed share %g", st.ParseErrors, st.GamesRead, maxShare)
+	if st.ParseErrors <= opts.AllowErrors && st.ParseErrors < st.GamesRead {
+		return nil
+	}
+	if share := float64(st.ParseErrors) / float64(st.GamesRead); share > opts.MaxErrorShare {
+		return fmt.Errorf("%d of %d games failed to parse, more than the allowed share %g", st.ParseErrors, st.GamesRead, opts.MaxErrorShare)
 	}
 	return nil
 }

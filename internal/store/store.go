@@ -161,7 +161,8 @@ var gameColumns = []string{
 // AddGames stores the rows the user does not have yet and returns how many that
 // was. next returns the following batch, and none at the end. The rows are
 // copied to a temporary table first, because COPY itself cannot skip duplicates.
-// One transaction: a cancelled import adds nothing.
+// One call is one transaction: all of its batches land or none do. An import
+// calls it once per slice, so a cancelled import keeps its finished slices.
 func (s *Store) AddGames(ctx context.Context, userID, site string, next func() ([]features.Row, error)) (added int64, err error) {
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `CREATE TEMP TABLE incoming (LIKE games) ON COMMIT DROP`); err != nil {
@@ -195,6 +196,19 @@ func (s *Store) AddGames(ctx context.Context, userID, site string, next func() (
 		return 0, fmt.Errorf("add games: %w", err)
 	}
 	return added, nil
+}
+
+// LastStart is the start of the newest game stored for the user on a site, or the
+// zero time if there is none.
+func (s *Store) LastStart(ctx context.Context, userID, site string) (time.Time, error) {
+	var last *time.Time // max of no rows is NULL
+	if err := s.pool.QueryRow(ctx, `SELECT max(utc_start) FROM games WHERE user_id = $1 AND site = $2`, userID, site).Scan(&last); err != nil {
+		return time.Time{}, fmt.Errorf("read last game start: %w", err)
+	}
+	if last == nil {
+		return time.Time{}, nil
+	}
+	return last.UTC(), nil
 }
 
 // Games returns the user's rows for a site, both players' sides, with only the

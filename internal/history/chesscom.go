@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -38,7 +39,8 @@ type chessComGame struct {
 
 // runChessCom lists the account's monthly archives, downloads the current month
 // and any month not yet on disk to dir/raw/YYYY-MM.json, and parses every
-// listed month in order.
+// listed month in order. With opts.Since, months before its UTC month are left
+// out of both.
 func runChessCom(ctx context.Context, client Getter, opts Options, dir string) (Result, error) {
 	base := opts.BaseURL
 	if base == "" {
@@ -53,6 +55,10 @@ func runChessCom(ctx context.Context, client Getter, opts Options, dir string) (
 		return res, err
 	}
 	res.Archives = len(months)
+	if !opts.Since.IsZero() {
+		first, _ := slices.BinarySearch(months, opts.Since.UTC().Format("2006-01")) // months are sorted
+		months = months[first:]
+	}
 	current := opts.Now().UTC().Format("2006-01")
 	rawDir := filepath.Join(dir, "raw")
 	for _, m := range months {

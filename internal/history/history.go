@@ -56,6 +56,12 @@ type Options struct {
 	Now         func() time.Time // empty means time.Now; decides Chess.com's current month
 	// Sleep waits between Lichess export attempts; empty means a real, ctx-aware sleep.
 	Sleep func(context.Context, time.Duration) error
+	// Max, if positive, reads one slice of a Lichess history: at most Max
+	// finished games, oldest first, from Since on. Zero reads everything.
+	Max int
+	// Since is where a slice starts (Lichess, with Max) or the first UTC month
+	// read (Chess.com). Zero means the beginning.
+	Since time.Time
 }
 
 // Result counts what a run did. It holds no names.
@@ -66,7 +72,10 @@ type Result struct {
 	Stats           parse.Stats
 	FirstDate       string // earliest UTCDate of the games read, YYYY.MM.DD
 	LastDate        string
-	OutDir          string
+	// LastStart is the latest UTCDate and UTCTime of the Lichess games parsed,
+	// dropped ones included: where the next slice starts. Zero if none parsed.
+	LastStart time.Time
+	OutDir    string
 }
 
 // ErrRefusedUser means a request named an account other than the configured one.
