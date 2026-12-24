@@ -34,20 +34,27 @@ Not in scope: nudges (D84), any frontend beyond Go templates (D12). Stockfish is
 - No resource that costs money unless `docs/budget.md` lists it with an estimate. Never add a NAT gateway, MSK, EKS, EMR, Kinesis or RDS without a decisions entry that supersedes D4, D5 or D7.
 
 ## Stack
-Go 1.24 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 host on AWS, D7), Kafka in KRaft mode (from Z3, D4), Parquet on S3, PySpark (local in Docker in Z1, AWS Glue 6.1 from Z2, D5, D51) with uv for the Python side, Stockfish on AWS Lambda (Z2, D6), Terraform, GitHub Actions, Prometheus + Grafana, k6. Pages are Go templates with Server-Sent Events, no frontend framework (D12). Nudges go to the live page and ntfy (D13).
+Go 1.27 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 host on AWS, D7), Kafka in KRaft mode (from Z3, D4), Parquet on S3, PySpark (local in Docker in Z1, AWS Glue 6.1 from Z2, D5, D51) with uv for the Python side, Stockfish on AWS Lambda (Z2, D6), Terraform, GitHub Actions, Prometheus + Grafana, k6. Pages are Go templates with Server-Sent Events, no frontend framework (D12). Nudges go to the live page and ntfy (D13).
 
 ## Commands
 ```
 make lint            # gofmt check + go vet + .github/scripts/holdout-test.sh (its gate and chain parts need jq; CI always runs them)
 make test            # go test -race ./...
-make check           # lint, test, spark-check; the gate before every commit (needs Docker); starts compose Postgres for the database tests, which plain make test skips
+make check           # lint, test, spark-check; the gate before every commit (needs Docker); starts compose Postgres and Kafka for the database and stream tests, which plain make test skips
 make serve           # the site on ZZ_LISTEN with compose Postgres (D78-D80); needs ZZ_TOKEN_KEY, ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT; Ryan signs in, a session never does
+make stream-up       # starts compose Kafka and Postgres
+make tracker         # stream-up and build, then zugzwang tracker: scores games from the Kafka topic into Postgres until Ctrl-C
+zugzwang replay-games -in <parquet dir> -user <Lichess ID> [-site lichess|chesscom]   # sends a signed-in player's own games to the topic
+zugzwang loadgen -out <dir> -players n -games n -seed n   # synthetic players' games for the load test (D92)
+zugzwang replay -in <loadgen dir> -rate n -duration d -out <dir>   # replays them into a tracker it starts; 0 is as fast as possible; removes its database's users
+make load-smoke      # a short replay in its own database, only to show that the tool works; leaves Postgres and Kafka running
 zugzwang follow      # sends followed players' finished Lichess games to Kafka until Ctrl-C (D84); run `make build`, then ./bin/zugzwang follow
 make tilt-golden     # rewrite testdata/golden/tilt_sessions.json from sessions.py (D80); go test ./internal/tilt -update rewrites only its inputs, without Spark
 make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL); refuses the holdout month (D23)
 make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)
 make spark-check     # build the Spark image (Glue 6.1's Spark and Python, D51); ruff and pytest in it
 docker run --rm -e ZZ_SIM_REPORT=1 -v "$PWD":/repo:ro -w /repo/spark zugzwang-spark python -m pytest -q -s tests/test_no_tilt_bias.py -k report   # after make spark-check: the full simulation of the estimator's bias on synthetic players (D83)
+docker run --rm -e ZZ_SIM_REPORT=1 -v "$PWD":/repo:ro -w /repo/spark zugzwang-spark python -m pytest -q -s tests/test_spread.py -k report   # the full simulation of the spread between players; add e.g. -k "report and none" for one world (none, form, fixed, all, few, fifth)
 make spark-local IN=<parquet dir> OUT=<dir>   # sessions job in Docker: OUT/player_games and OUT/summary.json (counts only)
 make my-history [SITE=chesscom|lichess]   # Ryan's two accounts only, into data/personal/<site>/parquet (D33, D34); needs ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT, ZZ_CHESSCOM_USER, ZZ_LICHESS_USER
 make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs Hugging Face; footer and range reads only, 200 MB cap; exits 1 on a mismatch (D35)

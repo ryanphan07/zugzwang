@@ -85,3 +85,63 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go, server-rendered templates with a meta refresh, PostgreSQL (repeatable-read snapshot, row lock on the follow flag), Kafka (franz-go), an independent-game variance range, table tests and tests on real Postgres and Kafka.
 **Measured:** none.
 **Unverified:** no real Lichess game has reached the page; Ryan's check is in the PR.
+
+## 2026-12-22 — z3-s02a-game-stream
+**Built:** Games replayed from Parquet flow through a Kafka topic into a Go tracker that scores each against its expected result and stores points, sessions and offsets in Postgres; killed with SIGKILL and restarted, it leaves the same rows as an uninterrupted run.
+**How:** Go, Kafka 4.3.2 (KRaft, one broker), franz-go consumer groups with one goroutine per partition, PostgreSQL transactions holding the results and the offset together, an offset check that fences stale consumers, crash and rebalance tests on real Kafka and Postgres in GitHub Actions, race detector.
+**Measured:** METRICS.md rows dated 2026-12-22: "Tracker crash test".
+**Unverified:** local and CI only, with synthetic games and the committed test inputs; no live games, no throughput measurement.
+
+## 2026-12-22 — z3-s02b-lichess-events
+**Built:** A follower that keeps a Lichess event stream open per signed-in player, fetches each finished game once, recovers games missed while disconnected, and sends them to the Kafka session tracker; run end to end against a fake Lichess.
+**How:** Go, long-lived NDJSON streams with idle detection and capped jittered backoff, one goroutine per player, a shared rate-limited HTTP client, Kafka (franz-go), PostgreSQL, httptest fake of the Lichess API, race detector.
+**Measured:** none.
+**Unverified:** not yet run against Lichess; the event stream with the challenge:read scope alone.
+
+## 2026-12-22 — z4-s01a-replayer
+**Built:** Two commands that generate synthetic players' games and replay them through Kafka into the session tracker at a chosen rate, reporting throughput, end-to-end lag percentiles and consumer lag, with a Prometheus endpoint on the tracker.
+**How:** Go, Kafka (franz-go), PostgreSQL, Parquet, a fixed-memory logarithmic histogram, CLOCK_MONOTONIC stamps in record headers, pprof-guided removal of a second JSON decode, a test on real Kafka and Postgres for per-player order and single commit.
+**Measured:** none.
+**Unverified:** smoke runs only; no load test against targets, nothing on AWS.
+
+## 2026-12-23 — z3-s02e-chesscom-delay
+**Built:** a command that measures how long finished Chess.com games take to appear in the public API and applies D11's 2-minute rule; tested against a fake archive only.
+**How:** Go, conditional HTTP requests (ETag, If-None-Match), httptest with a fake clock.
+**Measured:** none.
+**Unverified:** a real run while Ryan plays.
+
+## 2026-12-23 — z3-s01b-page-deadline
+**Built:** When a database lookup stalls, pages answer with the site's error page after a fixed deadline instead of waiting for the stall to end; the sign-in callback keeps its own limit.
+**How:** Go net/http middleware with context.WithTimeout; tests on a real Postgres that stall it with a table lock.
+**Measured:** the METRICS rows dated 2026-12-23 named "Stalled-database test".
+**Unverified:** not run against a paused Postgres under load on this branch.
+
+## 2026-12-23 — z4-s01b-site-load
+**Built:** one command starts the site and a throwaway Postgres in containers, seeds synthetic players, raises the request rate with k6, prints latency and errors per rate and removes what it started.
+**How:** Go, pgx, PostgreSQL, Docker Compose with CPU and memory limits, k6 constant-arrival-rate scenarios, Bash.
+**Measured:** none
+**Unverified:** a measured run on the AWS host; no targets are set.
+
+## 2026-12-23 — z2-s07-player-spread
+**Built:** A Spark job that estimates how much the change after a losing run differs between players, and a simulation that compares its output with a known truth.
+**How:** Python, PySpark, split-half covariance, inverse-variance weights, player-level Poisson bootstrap, exact decimal sums, synthetic players, pytest in Docker.
+**Measured:** METRICS.md rows dated 2026-12-23 named "Simulation, not data: player spread: ...".
+**Unverified:** The job has not run on real data or on AWS. The simulation's inputs are assumptions, not fitted to the data.
+
+## 2026-12-23 — z3-s02f-tracker-outage
+**Built:** The game tracker waits out a Postgres or Kafka outage and resumes by itself with every game scored once.
+**How:** Go, retry loop with capped exponential backoff, SQLSTATE and Kafka error classification, PostgreSQL transactions holding results and offsets, outage tests through an in-process TCP proxy on real Kafka and Postgres, race detector.
+**Measured:** none.
+**Unverified:** local and CI only, with synthetic games.
+
+## 2026-12-23 — z3-s02d-import-slices
+**Built:** A player's history import reads only games not yet stored, saves as it goes so a failure resumes, and frees the shared request slot between batches; run end to end against a fake Lichess and a real Postgres.
+**How:** Go, incremental sync with a time cursor and an overlap window, per-batch PostgreSQL transactions with idempotent inserts, a rate-limited single-slot HTTP client, httptest fake of the export API, race detector.
+**Measured:** the METRICS rows dated 2026-12-23 named "Second import with nothing new".
+**Unverified:** not yet run against Lichess or Chess.com.
+
+## 2026-12-23 — z3-s02g-go-upgrade
+**Built:** the site and tools build with Go 1.27.5 and patched modules, and CI scans for reachable vulnerabilities every week.
+**How:** Go modules, Docker, GitHub Actions, govulncheck; a fix to the tracker supervisor's error classification for a pgx behavior change.
+**Measured:** METRICS.md rows of 2026-12-23, reachable Go vulnerabilities before and after.
+**Unverified:** the scheduled run and the AWS images on the new Go.
