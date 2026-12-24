@@ -1,4 +1,4 @@
-.PHONY: lint test check postgres stream-up serve tracker tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke
+.PHONY: lint test check postgres stream-up serve tracker tilt-golden build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke play-check
 
 DAYS ?= 3
 
@@ -36,6 +36,12 @@ tracker: stream-up build
 # games to Kafka (D84). Reads .env; needs ZZ_TOKEN_KEY.
 serve: stream-up
 	go run ./cmd/zugzwang serve
+
+# The first real games: starts the site and the tracker, watches three games go
+# through and stops what it started. Reads .env; offers to create the two
+# secrets if they are missing.
+play-check:
+	bash scripts/play-check.sh
 
 build:
 	go build -o bin/zugzwang ./cmd/zugzwang
