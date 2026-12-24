@@ -248,6 +248,8 @@ tests:
         exp_alerts: []
 
   # a restart that resets the counters fires nothing
+  # Checked during the restart and while the reset is inside the rules' ranges
+  # (10m and 1h); the series end at 81m.
   - name: 'a restart that resets the counters fires nothing'
     interval: 15s
     input_series:
@@ -262,39 +264,63 @@ tests:
       - series: 'zugzwang_tracker_outcomes_total{outcome="rejected", job="tracker", instance="127.0.0.1:9101"}'
         values: '2x119 _x3 0x200'
     alert_rule_test:
-      - eval_time: 91m
+      - eval_time: 30m45s
         alertname: TrackerDown
         exp_alerts: []
-      - eval_time: 91m
+      - eval_time: 30m45s
         alertname: TrackerLagUnknown
         exp_alerts: []
-      - eval_time: 91m
+      - eval_time: 30m45s
         alertname: TrackerStuck
         exp_alerts: []
-      - eval_time: 91m
+      - eval_time: 30m45s
         alertname: TrackerRejects
         exp_alerts: []
-      - eval_time: 95m
+      - eval_time: 32m
         alertname: TrackerDown
         exp_alerts: []
-      - eval_time: 95m
+      - eval_time: 32m
         alertname: TrackerLagUnknown
         exp_alerts: []
-      - eval_time: 95m
+      - eval_time: 32m
         alertname: TrackerStuck
         exp_alerts: []
-      - eval_time: 95m
+      - eval_time: 32m
         alertname: TrackerRejects
         exp_alerts: []
-      - eval_time: 100m
+      - eval_time: 35m
         alertname: TrackerDown
         exp_alerts: []
-      - eval_time: 100m
+      - eval_time: 35m
         alertname: TrackerLagUnknown
         exp_alerts: []
-      - eval_time: 100m
+      - eval_time: 35m
         alertname: TrackerStuck
         exp_alerts: []
-      - eval_time: 100m
+      - eval_time: 35m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: TrackerRejects
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TrackerDown
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TrackerLagUnknown
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: TrackerStuck
+        exp_alerts: []
+      - eval_time: 80m
         alertname: TrackerRejects
         exp_alerts: []

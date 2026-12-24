@@ -34,6 +34,7 @@ Z3-S3d, honest tracker metrics and tested alarms [x]; no Prometheus server runs 
 - Both faults were reproduced on the old code first: 100,000 samples kept 100,000 entries; with the database closed the page showed lag 0 and nothing about its age.
 - `bash monitoring/check.sh`: exit 0. With the age threshold changed from 60 to 600 it exited 1 on the frozen-lag test.
 - `make load-smoke`: exit 0; its report had lag samples.
+- Review fix: the restart test checked at 91m and later, after its series ended at 81m, so it could not fail. It now checks from 30m45s to 80m. With `TrackerRejects` changed to `changes(...)` it passed before and exits 1 now.
 
 ### Not verified
 - No Prometheus server has scraped a tracker or evaluated these rules live.
