@@ -522,3 +522,124 @@ Decision: the live tool shows a player's actual score next to the score their ra
 Alternative: nudges from each player's own shrunken history.
 Why: both effects are below the effect floor in both months, and how much players differ was never measured, so a nudge would claim more than the data shows.
 Tradeoff: a player who really does tilt is not told so, and there is no game-end-to-nudge latency to report. An update can be 15 seconds late.
+
+## D85 — 2026-12-22 — github.com/twmb/franz-go v1.20.7 as the Kafka client, with kadm v1.17.2
+Decision: franz-go for the producer and the consumer group, and its kadm module to create and check the topic. v1.20.7 and v1.17.2 are the newest releases whose go.mod builds on Go 1.24 (v1.21 needs 1.25, v1.22 needs 1.26). github.com/pierrec/lz4/v4 is held at v4.1.35, because the v4.1.25 that franz-go asks for is retracted by its author for losing data on a read.
+Alternative: segmentio/kafka-go; IBM/sarama; confluent-kafka-go.
+Why: it is pure Go (confluent's client wraps a C library and needs cgo), its producer is idempotent by default, and three of its options are what this design needs: AdjustFetchOffsetsFn (start from Postgres's offsets), NoResetOffset (a missing offset is an error, not a jump) and BlockRebalanceOnPoll (a partition never changes hands while its records are being handed out).
+Tradeoff: it moves golang.org/x/sync, x/sys and x/text, which the parser and engine images also build with. Its pins date from Go 1.24; D101 moved to Go 1.27.5 and left franz-go, kadm and lz4 where they are.
+
+## D86 — 2026-12-22 — The game-results topic and its message
+Decision: one topic, game-results, 6 partitions, 1 replica (D4), created by the program. Key `<site>:<user_id>`; value `{"v":1,"user_id","site","row"}` with one features.Row. A game is two messages under one key, the player's row and the opponent's, sent together. Topic retention is 7 days in 1-day segments. A topic with another partition count is refused.
+Alternative: one message with both rows; only the player's row; a schema registry with Avro or Protobuf.
+Why: the estimated end of a game needs both players' clocks (D29), so the player's row alone would give other gaps and sessions than the research job. Two messages keep the value one row, as the games table does. JSON with a version number is enough for one producer and one consumer in one repository.
+Tradeoff: the tracker has to pair the rows, so a first row waits in the player's state. The key holds the Lichess ID, and messages of a player who deletes their data stay in Kafka until they expire (up to about 8 days).
+
+## D87 — 2026-12-22 — Exactly-once effect through one Postgres transaction per batch
+Decision: internal/store.ApplyStream locks the partition's stream_offsets row, and the batch's game_points, player_state, stream_rejects and next offset commit together. The tracker starts from stream_offsets and commits nothing to Kafka. The locked offset is also the fence: a tracker the group has cut off, but that still runs, finds that the offset has moved, drops its cached players and skips what is applied. A stored offset the topic no longer has stops the tracker with an error.
+Alternative: Kafka transactions; at-least-once with idempotent upserts; the group's committed offsets.
+Why: the results are in Postgres, which a Kafka transaction does not cover. An upsert alone would repeat the point but could still apply a game twice to the streak in player_state. With the offset in the same transaction, "applied" and "will be read again" cannot disagree.
+Tradeoff: one transaction per batch and partition bounds throughput (Z4 measures it). Kafka's own lag tools see no committed offset; lag is the topic's end minus stream_offsets. A database error ends the Tracker; the command's supervisor starts a new one after a temporary error (D99).
+
+## D88 — 2026-12-22 — Tracker rules for repeats, late games and rows that never pair
+Decision:
+- The player's own side of a game gets one game_points row, keyed like games. A loss the plan excludes (D28) gets a row with in_analysis = false and null streak_before and session_no, and does not touch the session. session_no counts a player's sessions from 1.
+- A game that already has a row is a duplicate. A game that starts before the player's last recorded game is late. Neither writes anything. Both are counted once per game, on the player's own row.
+- A first row waits until its partner comes. It is given up when a later game is scored, or when more than 16 wait.
+- The player's key is computed from the salt and the account name, as in the import; Chess.com only for the owner (D78). A message for anyone else, or for a user who has no users row, goes to stream_rejects with a fixed reason and no payload.
+- A user who deletes their data and signs in again starts from an empty state: the cached state carries users.created_at.
+- in_analysis means "not excluded by D28". Overlapping games and speeds the plan does not evaluate stay true: speed_class tells the speeds apart, and overlaps are not stored.
+- game_points.streak_before and session_no are nullable, for the excluded losses. `replay-games` refuses a user who has not signed in (D10).
+Alternative: rescore the player's later games when a late one arrives; keep late games in a table.
+Why: a live message must not change what a player was already told, and the import still computes the profile from the whole history.
+Tradeoff: after a late game, game_points differs from what tilt.Build gives over the full history. Two games with the same start second are scored in arrival order.
+
+## D89 — 2026-12-22 — One open event stream per followed player, outside the request slot
+Decision: internal/follow keeps one `GET /api/stream/event` open per followed player, at most 20 (ZZ_FOLLOW_MAX). sources.Client gains Stream: RoundTrip that frees the one request slot once the response headers are in, so it sends in the slot, after any 429 pause, and reading holds up nobody. Exports of games go through GetAccept, one at a time, as before. The followed players are read from Postgres every 30 s. A stream silent for 30 s is dead (Lichess documents an empty line every 7 s). Reconnects wait 1 s doubling to 60 s, with jitter, and start over after a connection that lasted a minute.
+Alternative: hold the slot while reading; poll each player's games instead of streaming; Postgres LISTEN for the flag.
+Why: a held slot would let one stream block every other request. Polling costs a request per player per interval and is later.
+Tradeoff: up to 20 open connections from one address, which D2's "one request at a time" does not cover; Lichess's limit on them is unknown. A changed flag takes up to 30 s.
+
+## D90 — 2026-12-22 — Which games are fetched, and how missed ones are recovered
+Decision:
+- Only a `gameFinish` event fetches (`/game/export/{id}`, clocks and opening), never `gameStart` (D10). Events that say casual, aborted or noStart are not fetched. Variants, bot games and games without clocks are fetched and give no rows (features.Rows).
+- Both rows of a game are produced, the player's and the opponent's salted one, as the topic requires.
+- follow_marks holds per user and site the start of the last game produced, or, before there is one, when following began. Every connection opens the stream, then exports the finished rated games since the mark (`ongoing=false`), then handles events.
+- Any failure to fetch or send ends the connection, so the next export covers it and the mark never passes a game that was not sent. An export that says the game is not over counts as a failure. A game that cannot be parsed is skipped.
+- The exports are anonymous and are parsed in memory: opponents' names reach no file.
+Alternative: retry each fetch in place; keep a queue of unfetched IDs in Postgres; use the player's token for exports (faster).
+Why: one recovery path, and games go to the topic in time order, which the tracker needs.
+Tradeoff: one failed request reopens the stream. The mark is a start time, so a game that started before the last one sent and ends while disconnected is not exported (the tracker would call it late anyway), and neither is a game already running when following began if its one fetch fails. Following turned on again after a long pause exports everything since the old mark.
+
+## D91 — 2026-12-22 — A refused token turns following off
+Decision: a 401 or 403 on the event stream sets users.following to false and ends that follower, but only if the stored token is still the one that was refused. The log line holds the status and the first 12 characters of the player's salted key, because a Lichess user ID is the account's name.
+Alternative: keep retrying a 403; log the user ID.
+Why: neither status can succeed with the same token, and a player who has just signed in again must stay followed. No log names a player (D10).
+Tradeoff: if challenge:read turns out not to be enough (D79), the flag clears on the first try and has to be set again after the scope is fixed.
+
+## D92 — 2026-12-22 — The load tool replays synthetic games into a tracker it starts
+Decision: `loadgen` writes synthetic players (`load.NNNNNN`, a form no Lichess account can have) and opponents (`opp.NNNNNN`) as parser-schema Parquet in time order. `replay` refuses any dataset with a game that has not exactly one `load.` player, refuses a database holding any other user (it removes its users on each run), sends each game's two rows under the synthetic player's key at the asked rate, and runs `zugzwang tracker` as a child process on a new topic. `make load-smoke` uses its own database, zugzwang_load, and its own salt.
+Alternative: replay a parser output of real games; run the tracker inside the replay process; a separately started tracker.
+Why: the tracker keeps a row per game for each player, which D10 allows only for a signed-in player. A child process makes the load test one command while its measurements and CPU profile stay the tracker's own.
+Tradeoff: every synthetic player is tracked and every opponent is not, so two tracked players never meet. The session and game shapes are chosen to be plausible, not fitted to data. A replay always runs exactly one tracker.
+
+## D93 — 2026-12-22 — Lag is measured with the monotonic clock, in a record header
+Decision: Producer.Publish (used by the replay only) adds the header `zz-produced-monotonic-ns`, the system's CLOCK_MONOTONIC, and the tracker takes lag from it, else from the record's timestamp. The key and value of game-results do not change. golang.org/x/sys, already an indirect dependency at the same version, becomes a direct one.
+Alternative: the record's timestamp (wall clock); a timestamp field in the message value.
+Why: WSL2 on Ryan's laptop sets the wall clock back by most of a second about every half minute, which shortens or zeroes the lag of events in flight and shortens the span that events per second is divided by. The monotonic clock is shared by all processes on one kernel and is never set.
+Tradeoff: the replayer and the tracker must run on one machine. Records from Send (the live lane) carry no header and are still measured by the wall clock.
+
+## D94 — 2026-12-22 — Tracker metrics written by hand, on 127.0.0.1 only
+Decision: lag goes into a fixed histogram with 2% logarithmic buckets; consumer lag is the topic's end minus stream_offsets, sampled every second; `tracker -report` writes JSON and `tracker -metrics-port` serves the Prometheus text format and pprof, bound to 127.0.0.1 with no flag to widen it.
+Alternative: prometheus/client_golang; keep every lag and sort.
+Why: a dozen metrics do not need a dependency, and memory does not grow with the number of events.
+Tradeoff: a percentile can read up to 2% high; the text format is this repository's to keep right. Grafana, when it comes, may justify the client library.
+
+## D95 — 2026-12-23 — How the Chess.com delay test measures, fixed before the first run
+Decision: poll the current month's archive every 20 s, one request at a time, with If-None-Match. A game's delay is the poll that first shows it minus its end_time, an upper bound, and the rule uses that number. The owner declares the number of games beforehand, at least 5; games not seen count as slower than 2 minutes. "Most" (D11) is more than half of the declared games within 120 s, giving "live", otherwise "after the session". The first poll is the baseline, and daily games and games that ended before the run are not judged.
+The saved run also has `complete` and `earlier_games`, so a run that stopped early is not read as one with unseen games. A status other than 404, 429 or 5xx stops the run at once. A run with no answered poll is an error with no verdict. A poll is abandoned after 5 minutes and counts as a network error. The 20 s is the default of -interval, which is at least 10 s. "live" now means a live session coach, not nudges (D84).
+Alternative: judge only the games that appeared, which hides the slowest ones; poll without ETags, which downloads the whole month every time.
+Why: D11 set the 2-minute rule; these choices are fixed before any result exists.
+Tradeoff: five or more games on one evening from one account is a small sample, and it says nothing about other days.
+
+## D96 — 2026-12-23 — Every page except the sign-in callback has 5 seconds
+Decision: the server wraps the site in one middleware (internal/web/deadline.go) that gives each request's context a 5-second deadline. auth.CallbackPath gets none: it waits for Lichess and sets its own limit (signInWait).
+Alternative: statement_timeout in Postgres; http.TimeoutHandler.
+Why: a stalled database otherwise holds every request open. statement_timeout would also hit imports, which run long statements, and does nothing when the server itself is frozen; http.TimeoutHandler replaces the site's error page with plain text and leaves the handler running.
+Tradeoff: a page that would have answered after 5 seconds now fails, and the player has to reload.
+
+## D97 — 2026-12-23 — Site load test: k6 in containers, fixed CPU limits, open arrival rate
+Decision: k6 (grafana/k6:1.4.2) runs from its container against the site and Postgres in containers, in a compose project of its own with no host ports and no named volume. Site 1 CPU and 256 MB with GOMAXPROCS=1 and pool_max_conns=4, Postgres 1 CPU and 512 MB, k6 unlimited. One constant-arrival-rate scenario per rate, one after the other; every request is GET /profile as a random synthetic player. No targets and no verdict: a run fails only if it cannot measure. The run does `VACUUM ANALYZE` after seeding, so planner statistics do not arrive in the middle of a rate; the compose network is internal and k6 runs with --no-usage-report; removal runs under setsid, so a second Ctrl+C cannot stop `docker compose down`.
+Alternative: a Go load client; k6 on the host against `make serve`; a fixed number of virtual users.
+Why: a Go client is more code to defend; a run against `make serve` measures the laptop; fixed users slow down with the site and hide growing latency.
+Tradeoff: k6 shares the laptop with the site, so high rates are a lower bound, and the real numbers need the AWS host.
+
+## D98 — 2026-12-23 — An exploratory estimate of the spread between players, by split halves
+Decision: spark/zugzwang/spread.py estimates how much the change after a losing run differs from player to player. It is defined before any run on real data and after both months' averages were known, so it is exploratory: no p-value, no verdict, never "confirmed", and docs/analysis-plan.md does not change. Each session goes to half A or B by pmod(xxhash64(session_id), 2). Per player, speed (bullet and blitz separately) and half, D is the mean residual of h1_treated games minus the mean residual of in_baseline games. The spread is the weighted covariance of D_A and D_B across players with at least 10 baseline and 5 treated games in each half; the weight is 1 / (V_A + V_B), V from expected_score x (1 - expected_score). Intervals come from the player bootstrap (D30) on four exact-decimal sums (D42). A negative estimate is reported as it is, and its square root is then null. `python -m zugzwang.spread --month YYYY-MM --data <dir or s3a://bucket> [--overwrite] [--holdout]` writes results/month=M/player_spread.json with "exploratory": true; a month rerun deletes that file, like the family's (D73). This expands Z2's scope on purpose (brief Z2-S7). Ryan decides whether it runs on real data. A speed with fewer than two eligible players gets null values, and the file always lists both speeds.
+Alternative: observed variance minus expected noise; a hierarchical model.
+Why: subtracting expected noise is only as good as the noise model, and the noise is far larger than the spread. The halves share no games, so the covariance needs no noise model, and it fits in four sums per replicate.
+Tradeoff: only players with enough games in both halves count, so it describes active players. Anything stable that differs between players, such as how far their rating lags, also counts as spread. In the simulation the four worlds with no true spread report a small positive residue, so a small positive estimate on real data is not evidence of a spread.
+
+## D99 — 2026-12-23 — The tracker waits out database and broker outages itself
+Decision: `zugzwang tracker` runs a stream.Supervisor. After a temporary error it waits and starts a new Tracker, which resumes at the offsets in Postgres. The wait is 1 s, doubling to 30 s, and starts again at 1 s after an attempt of at least a minute; attempts are not limited and each failure is logged. Temporary means: a Postgres answer of class 08, 53 or 57P; without an answer from Postgres, a failed or broken connection, a deadline, or a Kafka error marked retriable. Everything else ends the command with exit 1, as before. If the tracker is told to stop and its last batch then fails with a temporary error, Run logs a warning and returns nil; a permanent error is still returned.
+Alternative: leave every restart to the host's supervisor; retry every error.
+Why: it works the same on a laptop and on the host, and keeps the metrics endpoint and the counts through an outage. Retrying every error would hide a real fault, such as expired messages or a wrong password, behind endless retries.
+Tradeoff: during a long outage the process looks alive while it scores nothing, so an alarm must watch the consumer lag, not the process. A crash still needs a restart policy (Z3-S3's deploy).
+
+## D100 — 2026-12-23 — The site's imports read history oldest first, in saved slices
+Decision:
+- A Lichess import asks for at most 300 games a request (`sort=dateAsc`, `max`, `ongoing=false`), and saves each slice in its own transaction before asking for the next. 300 games take about 12 s at Lichess's documented 25 a second, so sign-in's two calls fit its 45 s even if each waits for a slice.
+- With games stored, an import starts 24 hours before the newest one, on both sites: a game can start earlier and finish later, and the games key drops the repeats. Chess.com skips the months before that one.
+- The next slice starts at the latest start among the games the last one parsed, dropped ones included. A game whose headers cannot be read does not count, so it cannot become a slice of its own. The import ends on an empty slice or a start that did not move, not on a short slice, which Lichess does not promise against.
+- The profile is computed once, after the last slice. A failed slice keeps the earlier ones and the old profile.
+- The cursor skips games that fail to parse (the Normalize hook builds a game's rows once more and ignores one that errors), so an unreadable newest game cannot fail every later import.
+- Supersedes D33's single export for the site's imports only (`make my-history` is unchanged). Narrows D79's "a long import makes sign-ins wait". Adds to D27: a slice also passes with up to 3 parse errors if at least one game parsed.
+Alternative: a second request slot, which breaks D2; exporting newest first, where a failure leaves a hole in the middle; ending on a slice of fewer than 300 games.
+Why: each request is short, so D2's one slot is free between them, and what is stored is always the complete history up to some moment.
+Tradeoff: one extra request per import. Stored games are never read again, so a later parser fix reaches old games only after "delete my data" and a new sign-in.
+
+## D101 — 2026-12-23 — Go 1.27.5, patched modules and a weekly vulnerability scan
+Decision: go.mod and the three images use Go 1.27.5. pgx v5.13.0, klauspost/compress v1.21.0, x/crypto v0.62.0, x/text v0.45.0, brotli v1.3.0, and what `go mod tidy` selects. parquet-go, franz-go, kadm, corentings/chess, x/oauth2, the AWS SDK and lz4 stay. .github/workflows/vuln.yml runs govulncheck v1.11.0 weekly, by hand, and on PRs that change go.mod, go.sum or the workflow. Supersedes the Go 1.24 parts of D61 and D79; the replay lock stays. parquetout sets `created_by` from a constant, so fixtures do not depend on the Go release. The tracker's supervisor treats `pgconn.ErrConnClosed` as temporary.
+Alternative: Go 1.26, which loses support sooner; staying on 1.24, which gets no fixes; scanning in ci.yml, which lets a new advisory block an unrelated PR.
+Why: the Go team fixes only the two newest releases, and 1.26 leaves support when 1.28 ships. A new attempt of the tracker starts at the offsets in Postgres, so retrying after a connection died mid-statement is safe even if the statement reached the server.
+Tradeoff: Go needs a bump about twice a year, and an advisory with no fix yet turns the weekly run red.
