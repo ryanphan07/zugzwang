@@ -10,7 +10,7 @@
 #         RUNS=1 WARMUP_SECONDS=5 MEASURE_SECONDS=20 STEPS=none bash loadtest/both/run.sh
 # Variables, all optional: RUNS (3), WARMUP_SECONDS (60), MEASURE_SECONDS (300);
 # STEPS (auto: the factors in docs/load-test.md; none; or e.g. "2 3"),
-# STEP_WARMUP_SECONDS (20), STEP_SECONDS (60), TIME_LIMIT_SECONDS (2100: no step
+# STEP_WARMUP_SECONDS (20), STEP_SECONDS (60), TIME_LIMIT_SECONDS (2280: no step
 # starts that could end later than this after the start).
 #
 # Results go to data/loadboth/<time>/ (git-ignored): summary.md, each run's
@@ -27,7 +27,7 @@ MEASURE_SECONDS="${MEASURE_SECONDS:-300}"
 STEPS="${STEPS:-auto}"
 STEP_WARMUP_SECONDS="${STEP_WARMUP_SECONDS:-20}"
 STEP_SECONDS="${STEP_SECONDS:-60}"
-TIME_LIMIT_SECONDS="${TIME_LIMIT_SECONDS:-2100}"
+TIME_LIMIT_SECONDS="${TIME_LIMIT_SECONDS:-2280}"
 # The targets; internal/loadcheck holds the same numbers and judges by them.
 PAGE_RATE=50
 EVENT_RATE=500
@@ -114,22 +114,23 @@ echo "building ($LOAD_PROJECT)" >&2
 dc --profile tracker build --quiet
 go build -o "$work/" ./cmd/zugzwang ./cmd/loadcheck
 
-# Enough games for the longest run: two messages a game, and a twentieth over.
-largest=16
-for f in "${factors[@]}"; do largest=$(awk -v a="$largest" -v b="$f" 'BEGIN { print (b > a ? b : a) }'); done
-[[ $STEPS != none ]] || largest=1
-games=$(awk -v r="$EVENT_RATE" -v t="$((WARMUP_SECONDS + MEASURE_SECONDS))" -v f="$largest" \
-  -v s="$((STEP_WARMUP_SECONDS + STEP_SECONDS))" \
-  'BEGIN { a = r * t; b = r * f * s; printf "%d", (a > b ? a : b) / 2 * 1.05 + 1 }')
-echo "making $games synthetic games" >&2
-"$work/zugzwang" loadgen -out "$work/games" -players "$STREAM_PLAYERS" -games "$games" -seed 1 >&2
-
 # sql DATABASE [psql arguments] runs in the Postgres container.
 sql() {
   local db=$1
   shift
   dc exec -T postgres psql -q -v ON_ERROR_STOP=1 -U zugzwang -d "$db" "$@"
 }
+
+# cpu_ticks CPU...: busy and total clock ticks of those CPUs since boot.
+cpu_ticks() {
+  awk -v want=" $* " '/^cpu[0-9]/ && index(want, " " substr($1, 4) " ") {
+    for (i = 2; i <= 9; i++) total += $i; idle += $5 + $6 }
+    END { print total - idle, total }' /proc/stat
+}
+# busy_percent "busy total" "busy total": between two readings.
+busy_percent() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x); split(b, y); printf "%.1f", 100 * (y[1] - x[1]) / (y[2] - x[2]) }'; }
+sut_cpus=(0 1)
+read -ra gen_cpus <<<"$(seq -s ' ' 2 $((cpus - 1)))"
 
 oom_killed() { [[ $(docker inspect -f '{{.State.OOMKilled}}' "$1" 2>/dev/null) == true ]]; }
 
@@ -163,6 +164,12 @@ measure() {
     fail "the site never answered"
   fi
 
+  # This run's games: two messages each, and a twentieth over. The same seed
+  # makes a longer run's games begin with a shorter one's.
+  local games
+  games=$(awk -v r="$event_rate" -v t="$((warmup + seconds))" 'BEGIN { printf "%d", r * t / 2 * 1.05 + 1 }')
+  "$work/zugzwang" loadgen -out "$work/games" -players "$STREAM_PLAYERS" -games "$games" -seed 1 >&2
+
   local kafka="127.0.0.1:$LOAD_KAFKA_PORT" postgres
   postgres=$(dc port postgres 5432)
   rm -f "$LOAD_WORK/pages.json"
@@ -195,6 +202,8 @@ measure() {
 
   sleep "$warmup"
   sql zz_siteload -c 'SELECT pg_stat_statements_reset()' >/dev/null
+  local sut_from gen_from
+  sut_from=$(cpu_ticks "${sut_cpus[@]}") gen_from=$(cpu_ticks "${gen_cpus[@]}")
   if [[ $profile == yes ]]; then
     sleep "$((seconds / 4))"
     take_profiles "$run"
@@ -204,6 +213,9 @@ measure() {
     tail -n 20 "$run/k6.txt" >&2
     fail "k6 failed"
   fi
+  printf '{"sut_busy_percent":%s,"load_busy_percent":%s}\n' \
+    "$(busy_percent "$sut_from" "$(cpu_ticks "${sut_cpus[@]}")")" \
+    "$(busy_percent "$gen_from" "$(cpu_ticks "${gen_cpus[@]}")")" >"$run/cpu.json"
   [[ ! -f $LOAD_WORK/pages.json ]] || cp "$LOAD_WORK/pages.json" "$run/pages.json"
   statements >"$run/statements.md"
 
@@ -291,7 +303,7 @@ stopped=""
 if [[ $STEPS != none ]]; then
   if [[ $STEPS == auto ]]; then
     if [[ $("$work/loadcheck" median "$out") == held ]]; then
-      factors=(2 3 4 6 8 12 16)
+      factors=(2 4 8 12 16 20 24 32 48 64)
     else
       factors=(0.2 0.4 0.6 0.8)
     fi

@@ -16,10 +16,20 @@ docs/resume_log.md and CLAUDE.md by a later session.
 - The open question "replay a real month or stay synthetic, and which targets"
   is resolved by the brief: invented games only, targets in docs/load-test.md.
 
+### Checks
+- With the longer list of factors, on top of a9837a3: `GOFLAGS=-p=2 make check`
+  exit 0 (lint, Go tests with -race, ruff, pytest 110 passed, 8 skipped);
+  ShellCheck and actionlint pass (Docker images); 267 `func Test` lines, TestMain
+  left out (257 on origin/main).
+- Run 51630262489 (code a9837a3): success. The METRICS.md rows below are its job
+  summary's.
+
 ### Deviations from brief
 - Three small program changes the measurement needs, none meant to make
   anything faster: the replayer had no way to run its tracker under other
   limits, the site had no profiler, and the lag histogram had no warm-up.
+- The first run held every step up to the last factor, 16, so it did not "raise
+  until a target is missed". The list was then made longer (targets unchanged).
 - The memory limits come from `origin/z3-s03f-live-services`; the file is not on
   this branch.
 - The site and the tracker use two databases in one Postgres (the replayer
@@ -28,6 +38,10 @@ docs/resume_log.md and CLAUDE.md by a later session.
 ### Not verified
 - The **Run workflow** button: it exists only once load.yml is on main.
 - The full-length run on a local machine; only short runs ran here.
+- The longer list of factors, the CPU-busy figures and a data set per run
+  (`loadtest/both/run.sh`, `internal/loadcheck`) have not run in the combined
+  test on this machine (no load test here). The push that adds them starts a
+  `load` run whose result and numbers are not recorded here.
 
 ### Open
 - CLAUDE.md "Commands" lacks `bash loadtest/both/run.sh` (and
@@ -51,4 +65,23 @@ Tradeoff: `tracker.sh` handles the signal itself, because `docker compose run` e
 
 ## METRICS.md rows
 
+| metric | value | date | how measured | commit |
+|---|---|---|---|---|
+| Load test at 50 pages/s with 500 messages/s: pages good in under 300 ms, median of 3 runs | 100.00% | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test at target: pages good in under 300 ms, worst of 3 runs | 100.00% | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test at target: page time p95, median of 3 runs | 2.7 ms | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test at target: page time p95, worst of 3 runs | 2.8 ms | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test at target: message lag p99, median of 3 runs | 0.021 s | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test at target: message lag p99, worst of 3 runs | 0.021 s | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test at target: message rate sent, of 500/s, median of 3 runs | 99.99% | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test step ×12 (600 pages/s, 6000 messages/s): good pages; page p95; message lag p99 | 100.00%; 20.9 ms; 1.059 s | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test step ×16 (800 pages/s, 8000 messages/s): good pages; page p95; message lag p99 | 98.92%; 144.9 ms; 3.761 s | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+| Load test: last step that held (the list of factors ended here, nothing had missed) | ×16: 800 pages/s and 8000 messages/s | 2026-12-24 | `load` workflow run https://github.com/ryanphan07/zugzwang/actions/runs/51630262489, job summary; GitHub standard Linux runner (not AWS), 4 CPUs AMD EPYC 7763, 16366600 kB, system under test on CPUs 0,1; synthetic data | a9837a3 (PR #62) |
+
 ## docs/resume_log.md entry
+
+## 2026-12-24 — z4-s02-load-runner
+**Built:** a GitHub workflow that loads the profile page and the session tracker at once under the live memory limits, judges targets written down first and shows CPU profiles and Postgres statement times.
+**How:** Go, k6, Kafka, PostgreSQL (`pg_stat_statements`), Docker Compose (`cpuset`, memory limits), pprof, GitHub Actions.
+**Measured:** METRICS.md rows of 2026-12-24 whose metric starts with "Load test".
+**Unverified:** no run on AWS; no rate has been found at which a target is missed; the longer list of factors has no recorded run.

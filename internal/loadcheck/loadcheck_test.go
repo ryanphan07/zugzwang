@@ -125,6 +125,7 @@ func TestReadAllAndSummary(t *testing.T) {
 		}
 	}
 	write(filepath.Join(dir, "step-12", ProblemFile), "the tracker ran out of memory\n")
+	write(filepath.Join(dir, "step-2", CPUFile), `{"sut_busy_percent":71.5,"load_busy_percent":33}`)
 
 	target, steps, err := ReadAll(dir)
 	if err != nil {
@@ -141,6 +142,7 @@ func TestReadAllAndSummary(t *testing.T) {
 		"| pages under 300 ms, of those asked (at least 95%) | 99.90% | 99.90% | held |",
 		"| 99th percentile message lag (at most 5 s) | 1.250 s | 1.250 s | held |",
 		"**missed**: the tracker ran out of memory",
+		"| 71.5% | 33.0% | held |",
 		"Last rate that held: ×2",
 	} {
 		if !strings.Contains(out.String(), want) {

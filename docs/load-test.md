@@ -47,10 +47,18 @@ A missed target is a result. The run fails only if it cannot measure.
 
 After the 3 runs, both rates are multiplied by the same factor, one run a step:
 20 s of warm-up and 60 s counted, with the same miss rules. The factors are
-2, 3, 4, 6, 8, 12 and 16 if the target held, and 0.2, 0.4, 0.6 and 0.8 if it
-did not. It stops at the first miss, after the last factor, or when no time is
-left for another step. The result is the last factor that held. A step is a
-fifth as long as a target run, so it shows less.
+2, 4, 8, 12, 16, 20, 24, 32, 48 and 64 if the target held, and 0.2, 0.4, 0.6
+and 0.8 if it did not. It stops at the first miss, after the last factor, or
+when a step could end more than 38 minutes after the start. The result is the
+last factor that held. A step is a fifth as long as a target run, so it shows
+less.
+
+k6 and the replayer have CPUs of their own but not endless ones. Each run shows
+how busy both sets of CPUs were: when the generators' were full, a miss may be
+theirs and not the system's.
+
+The first run's factors ended at 16 and nothing had missed by then, so the list
+was made longer after it. The targets and the miss rules did not change.
 
 ## The machine
 

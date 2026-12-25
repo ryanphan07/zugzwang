@@ -36,7 +36,15 @@ const (
 	PagesFile   = "pages.json"    // k6's result, from loadtest/site/site.js
 	ProblemFile = "problem.txt"   // why the system under test did not finish
 	GamesFile   = load.ReportFile // the replayer's report
+	CPUFile     = "cpu.json"      // CPU, written by run.sh
 )
+
+// CPU is how busy the two sets of CPUs were in the counted part of a run. It
+// decides nothing: it shows whether a miss could be the load generators' own.
+type CPU struct {
+	SUT  float64 `json:"sut_busy_percent"`  // the system under test's
+	Load float64 `json:"load_busy_percent"` // k6's and the replayer's
+}
 
 // Asked is the load one run asked for. Factor multiplies both target rates.
 type Asked struct {
@@ -64,6 +72,7 @@ type Run struct {
 	Asked   Asked
 	Pages   *Pages
 	Games   *load.Report
+	CPU     *CPU
 	Problem string
 }
 
@@ -148,6 +157,12 @@ func Read(dir string) (Run, error) {
 	} else if found {
 		r.Games = &games
 	}
+	var cpu CPU
+	if found, err := readJSON(filepath.Join(dir, CPUFile), &cpu); err != nil {
+		return r, err
+	} else if found {
+		r.CPU = &cpu
+	}
 	problem, err := os.ReadFile(filepath.Join(dir, ProblemFile))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return r, err
@@ -229,15 +244,23 @@ func Summary(w io.Writer, target, steps []Run) error {
 	pageTable(&b, target)
 	line("\n### Messages\n")
 	gameTable(&b, target)
+	line("\n### CPUs, busy in the counted part\n")
+	line("| run | system under test's | load generators' |")
+	line("|---|---:|---:|")
+	for _, r := range target {
+		sut, gen := busy(r)
+		line("| %s | %s | %s |", r.Name, sut, gen)
+	}
 
 	if len(steps) > 0 {
 		line("\n## Past the target\n")
-		line("| factor | pages/s | messages/s | good pages | p95 ms | messages sent | p99 lag s | verdict |")
-		line("|---:|---:|---:|---:|---:|---:|---:|---|")
+		line("| factor | pages/s | messages/s | good pages | p95 ms | messages sent | p99 lag s | SUT CPUs busy | load CPUs busy | verdict |")
+		line("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
 		for _, r := range steps {
 			n := r.Numbers()
-			line("| %g | %g | %g | %s | %s | %s | %s | %s |", r.Asked.Factor, r.Asked.PageRate, r.Asked.EventRate,
-				percent(n.GoodShare), number(n.P95, "", 1), percent(n.SentShare), number(n.LagP99, "", 3), why(r))
+			sut, gen := busy(r)
+			line("| %g | %g | %g | %s | %s | %s | %s | %s | %s | %s |", r.Asked.Factor, r.Asked.PageRate, r.Asked.EventRate,
+				percent(n.GoodShare), number(n.P95, "", 1), percent(n.SentShare), number(n.LagP99, "", 3), sut, gen, why(r))
 		}
 		line("\n%s", LastHeld(target, steps))
 	}
@@ -320,10 +343,20 @@ func why(r Run) string {
 		missed = append(missed, r.Problem)
 	case r.Games != nil && r.Games.Produced.Exhausted:
 		missed = append(missed, "the games ran out")
+	case r.Games != nil && n.SentShare < RateShare:
+		missed = append(missed, "the generator did not send the message rate")
 	case !n.GamesHeld():
 		missed = append(missed, "messages")
 	}
 	return verdict(false) + ": " + strings.Join(missed, ", ")
+}
+
+// busy is a run's two CPU figures, or dashes.
+func busy(r Run) (sut, gen string) {
+	if r.CPU == nil {
+		return "–", "–"
+	}
+	return fmt.Sprintf("%.1f%%", r.CPU.SUT), fmt.Sprintf("%.1f%%", r.CPU.Load)
 }
 
 func verdict(held bool) string {
