@@ -1,5 +1,5 @@
 // Package web is the site: Lichess sign-in, the signed-in player's own profile
-// and session, and an about page, as server-rendered Go templates (D12, D78-D80). There is no
+// and session, the findings and an about page, as server-rendered Go templates (D12, D78-D80). There is no
 // route that takes a username, so nobody can open another player's profile (D10).
 package web
 
@@ -8,6 +8,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -56,8 +57,9 @@ type Options struct {
 
 type site struct {
 	Options
-	pages   map[string]*template.Template
-	signIns limiter
+	pages    map[string]*template.Template
+	signIns  limiter
+	findings template.HTML // converted once, at start
 }
 
 // New returns the site's handler.
@@ -66,17 +68,22 @@ func New(o Options) (http.Handler, error) {
 		o.Now = time.Now
 	}
 	s := &site{Options: o, pages: map[string]*template.Template{}}
-	for _, name := range []string{"home", "profile", "session", "about", "message"} {
+	for _, name := range []string{"home", "profile", "session", "about", "findings", "message"} {
 		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
 		}
 		s.pages[name] = t
 	}
+	var err error
+	if s.findings, err = findingsHTML(); err != nil {
+		return nil, fmt.Errorf("findings: %w", err)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc(healthRoute, s.health)
 	mux.HandleFunc("GET /about", s.about)
+	mux.HandleFunc("GET /findings", s.showFindings)
 	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /session", s.session)
 	mux.HandleFunc("GET /auth/login", s.limited(s.login))

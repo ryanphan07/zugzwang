@@ -80,7 +80,7 @@ No new resource and no new price: the family job runs on the same zz-spark task 
 | Fargate task zz-spark running job=family, only while a run-spark task runs | main | the Z2-S3b rates above: $0.31525 an hour plus $0.005 an hour for the public IPv4 address | expected to take minutes, not yet measured; the same 10 h cap (D70), so at most $3.1525 + $0.05 per run, paid from credits |
 
 ## Created by Z2-S7b (no new resource)
-No new resource and no new price: the exploratory spread job runs on the same zz-spark task definition and size as the month job, and only if Ryan starts it.
+No new resource and no new price: the exploratory spread job runs on the same zz-spark task definition and size as the month job, and only if Ryan starts it. Not used: its run on real data was dropped on 2026-12-24 (docs/plan.md).
 | Resource | Stack | Unit price | Estimate |
 | --- | --- | --- | --- |
 | Fargate task zz-spark running job=spread, only while a run-spark task runs | main | the Z2-S3b rates above: $0.31525 an hour plus $0.005 an hour for the public IPv4 address | runtime not measured; the same 10 h cap (D70), so at most $3.1525 + $0.05 per run, paid from credits |

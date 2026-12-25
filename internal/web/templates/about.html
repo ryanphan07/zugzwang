@@ -1,6 +1,7 @@
 {{define "content"}}
 <h1>About</h1>
 <p>Zugzwang studies whether chess players score below their rating-expected result after losses, using Lichess's open game database, and shows signed-in players the same numbers for their own games.</p>
+<p>What two months of those games showed, and how far to trust it: <a href="/findings">the findings</a>.</p>
 <h2>How the numbers work</h2>
 <p>Before each game, the two ratings give an expected score between 0 and 1. The difference between your actual score (1 for a win, 0.5 for a draw, 0 for a loss) and that expectation is the game's residual. An average of zero means you scored just as your rating predicted.</p>
 <p>Games less than 30 minutes apart count as one session. The time since the previous game is estimated from both players' clocks.</p>
