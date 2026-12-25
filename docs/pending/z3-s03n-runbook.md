@@ -30,3 +30,12 @@ Nothing measured on the host.
 
 ## For docs/resume_log.md
 No entry: tooling and docs; nothing runs on AWS yet.
+
+## Merge of #59 and main (2026-12-24)
+- Merged origin/z3-s03m-monitoring (f449dec), which already holds main. One conflict, the Makefile's .PHONY line: both sides kept.
+- On the merged tree: `GOFLAGS=-p=2 make check` exit 0 (pytest 110 passed, 8 skipped); `make live-rebuild-check` exit 0 (certificate, redirect and strict-transport-security lines skipped on localhost).
+
+## Merge of #59's branch, which holds origin/main (f795af6, Z4-S2), 2026-12-24
+- Merged origin/z3-s03m-monitoring (d0269f1) without conflicts. origin/main was then already in the branch.
+- On the merged tree: `GOFLAGS=-p=2 make check` exit 0 (pytest 110 passed, 8 skipped; some Go packages from the test cache); `GOFLAGS=-p=2 make live-rebuild-check` exit 0 (certificate, redirect and strict-transport-security lines skipped on localhost). 312 `func Test` lines, TestMain left out (307 on #59's branch).
+- No load test was run here.

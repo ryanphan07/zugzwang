@@ -5,7 +5,7 @@ The full planning doc lives in Ryan's job-search plan (Project 3: Zugzwang tab).
 ## What it does
 - **Measures tilt at scale.** Spark over Lichess's open game database asks whether players score below their rating-expected result after a losing streak or an instant requeue.
 - **Finds which losses tilt.** Losses are typed as blunder, time trouble, cheeky opening or trap, humiliation, or plain (D14), and the next game after each type is compared with the next game after a plain loss.
-- **Builds personal profiles** from a signed-in player's full Lichess history (and the owner's Chess.com history, D78), shrunk toward their cohort's curve when they have few games.
+- **Builds personal profiles** from a signed-in player's full Lichess history (and the owner's Chess.com history, D78), with an interval for each number. ~~Shrunk toward their cohort's curve when they have few games.~~ Dropped 2026-12-24.
 - **Coaches the session** on a live page: after each finished Lichess game, the player's actual score next to the score their ratings predicted. It sends nothing and gives no advice to stop or go on (D84).
 - **Publishes the findings** on a public page.
 
@@ -14,13 +14,13 @@ The full planning doc lives in Ryan's job-search plan (Project 3: Zugzwang tab).
 | --- | --- | --- |
 | Population research | Monthly CC0 PGN files from database.lichess.org; Hugging Face Parquet copy as a count cross-check | None (no bulk database) |
 | Personal history | After sign-in (OAuth with PKCE) | Public monthly archives of the owner's account only, on the owner's profile (D78); no Chess.com sign-in (application denied 2026-12-05) |
-| Live session coach | Per-player event stream | The owner's games only, if the Z3 delay test passes; otherwise reports after a session (D11, D78, D84) |
+| Live session coach | Per-player event stream | None: ~~the owner's games, if the Z3 delay test passes~~ dropped 2026-12-24 |
 
 Ryan's accounts (the only real accounts a session may read): Chess.com `idkanamechess`, Lichess `BobbyFisher12`.
 
 ## Architecture
-Batch lane, once per month: PGN parser (Go, ECS task) → S3 Parquet by month and time control → Stockfish on Lambda for sampled losses → PySpark in Spark local mode on one Fargate task, D68 (sessions, expected scores, residuals, loss types, curves) → S3 results, Athena, cohort curves in Postgres.
-Live lane: Lichess event streams and Chess.com polling → ingestor (Go) → Kafka topic keyed by player → session tracker (Go, state and offsets in Postgres) → session page (reloads every 15 seconds, D84). A replayer feeds a real historical month into Kafka at a chosen speed for load tests. Go API serves profiles, curves and findings behind CloudFront.
+Batch lane, once per month: PGN parser (Go, ECS task) → S3 Parquet by month and time control → Stockfish on Lambda for sampled losses → PySpark in Spark local mode on one Fargate task, D68 (sessions, expected scores, residuals, loss types, curves) → S3 results, Athena. ~~Cohort curves in Postgres.~~ Dropped 2026-12-24.
+Live lane: Lichess event streams → ingestor (Go) → Kafka topic keyed by player → session tracker (Go, state and offsets in Postgres) → session page (reloads every 15 seconds, D84). A replayer feeds a real historical month into Kafka at a chosen speed for load tests. Go API serves profiles and findings behind CloudFront.
 
 ## Phases
 Your manual minutes are per phase; sessions are Claude Code sessions, one PR each.
@@ -40,14 +40,16 @@ Gate: parser counts match exactly; plan committed before any full-month run. Rya
 Gate: H1, H2 and loss-type verdicts for both months in METRICS.md. Ryan: AWS account with MFA, one bootstrap command, approvals (20 min).
 
 ### Z3 — The live lane (about 4 sessions; 1 h)
-1. Sign-in and profiles: Lichess sign-in for everyone, history imports, personal profiles that shrink toward the cohort curves once those exist; the owner's profile also shows their Chess.com history (D78-D80).
+1. Sign-in and profiles: Lichess sign-in for everyone, history imports, personal profiles (~~shrinking toward the cohort curves~~ dropped 2026-12-24); the owner's profile also shows their Chess.com history (D78-D80).
 2. Stream: ingestor, Kafka, session tracker (internal/tilt's rules, D80), session coach page (D84); crash test (no game lost or scored twice).
-3. Chess.com delay test on the owner's account with a rule set in advance (most games within 2 minutes → live session coach for the owner's Chess.com games, otherwise reports after a session, D78, D84).
+3. ~~Chess.com delay test on the owner's account.~~ Dropped 2026-12-24.
 4. Deploy on one EC2 host behind CloudFront; Grafana; alarms; rebuild test; runbook.
-Gate: a finished Lichess game shows on the session page; Chess.com delay measured; from-scratch rebuild passes. Ryan: sign in with Lichess, one Lichess session with the coach page open (45 min), a few Chess.com games (10 min), confirm the alarm email.
+Gate: a finished Lichess game shows on the session page; from-scratch rebuild passes. Ryan: sign in with Lichess, one Lichess session with the coach page open (45 min), confirm the alarm email.
+
+Dropped 2026-12-24, for good: population curves on profiles, the run on real data of the job for the spread between players (D98), and the Chess.com delay test. The spread job, `cmd/chessdelay` and their tests stay in the repository, not used.
 
 ### Z4 — Load, launch and write-up (about 3 sessions; 30 min)
-1. Replay a real month through Kafka at rising speeds until lag grows; k6 against targets set in advance; one pprof fix.
+1. Replay ~~a real month~~ invented games (D118) through Kafka at rising speeds until lag grows; k6 against targets set in advance; one pprof fix.
 2. Launch: findings page live; drafts for Lichess's community blog, a Chess.com blog post, r/chess and r/dataisbeautiful (checked against self-promotion rules).
 3. Wrap-up: README, demo recording, METRICS exported, teardown before credits run low, experience-bank block.
 

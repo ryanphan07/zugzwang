@@ -40,21 +40,22 @@ Go 1.27 (services, parser, CLI), PostgreSQL (Docker locally; on the main EC2 hos
 ```
 make lint            # gofmt check + go vet + .github/scripts/holdout-test.sh (its gate and chain parts need jq; CI always runs them)
 make test            # go test -race ./...
-make check           # lint, test, spark-check; the gate before every commit (needs Docker); starts compose Postgres and Kafka for the database and stream tests, which plain make test skips
-make serve           # the site on ZZ_LISTEN with compose Postgres (D78-D80); needs ZZ_TOKEN_KEY, ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT; Ryan signs in, a session never does
+make check           # lint, test, spark-check; the gate before every commit (needs Docker, with host networking for internal/backup's tests); starts compose Postgres and Kafka for the database and stream tests, which plain make test skips
+make serve           # the site on ZZ_LISTEN with compose Postgres and Kafka (D78-D80); also sends followed players' finished Lichess games to Kafka (D84, D103); needs ZZ_TOKEN_KEY, ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT; Ryan signs in, a session never does
 make stream-up       # starts compose Kafka and Postgres
 make tracker         # stream-up and build, then zugzwang tracker: scores games from the Kafka topic into Postgres until Ctrl-C
 zugzwang replay-games -in <parquet dir> -user <Lichess ID> [-site lichess|chesscom]   # sends a signed-in player's own games to the topic
 zugzwang loadgen -out <dir> -players n -games n -seed n   # synthetic players' games for the load test (D92)
 zugzwang replay -in <loadgen dir> -rate n -duration d -out <dir>   # replays them into a tracker it starts; 0 is as fast as possible; removes its database's users
 make load-smoke      # a short replay in its own database, only to show that the tool works; leaves Postgres and Kafka running
-zugzwang follow      # sends followed players' finished Lichess games to Kafka until Ctrl-C (D84); run `make build`, then ./bin/zugzwang follow
+ZZ_DATABASE_URL=... go run ./cmd/signups   # first sign-ins per UTC day and in total, accounts and following now; environment only, never migrates (D108)
 make tilt-golden     # rewrite testdata/golden/tilt_sessions.json from sessions.py (D80); go test ./internal/tilt -update rewrites only its inputs, without Spark
 make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL); refuses the holdout month (D23)
 make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)
 make spark-check     # build the Spark image (Glue 6.1's Spark and Python, D51); ruff and pytest in it
 docker run --rm -e ZZ_SIM_REPORT=1 -v "$PWD":/repo:ro -w /repo/spark zugzwang-spark python -m pytest -q -s tests/test_no_tilt_bias.py -k report   # after make spark-check: the full simulation of the estimator's bias on synthetic players (D83)
-docker run --rm -e ZZ_SIM_REPORT=1 -v "$PWD":/repo:ro -w /repo/spark zugzwang-spark python -m pytest -q -s tests/test_spread.py -k report   # the full simulation of the spread between players; add e.g. -k "report and none" for one world (none, form, fixed, all, few, fifth)
+ZZ_SIM_REPORT=1 go test -count=1 -run TestProfileBiasReport -v ./internal/tilt   # the profile's streak numbers against a known truth, on synthetic players
+docker run --rm -e ZZ_SIM_REPORT=1 -v "$PWD":/repo:ro -w /repo/spark zugzwang-spark python -m pytest -q -s tests/test_spread.py -k report   # the full simulation of the spread between players (the spread job is not used, D120); add e.g. -k "report and none" for one world (none, form, fixed, all, few, fifth)
 make spark-local IN=<parquet dir> OUT=<dir>   # sessions job in Docker: OUT/player_games and OUT/summary.json (counts only)
 make my-history [SITE=chesscom|lichess]   # Ryan's two accounts only, into data/personal/<site>/parquet (D33, D34); needs ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT, ZZ_CHESSCOM_USER, ZZ_LICHESS_USER
 make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per UTCDate vs Hugging Face; footer and range reads only, 200 MB cap; exits 1 on a mismatch (D35)
@@ -63,6 +64,12 @@ make label IN=<parquet dir> OUT=<dir under data/> [LIMIT=n] [SITE=chesscom|liche
 make engine-check    # real Stockfish on the fixture losses, twice; byte-identical and equal to testdata/golden/engine_labels.json (UPDATE=1 rewrites)
 zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket <zz-data-*> [-concurrency n]   # Lambda fan-out (D64); runs only from the run-engine workflow (and run-holdout, which adds -holdout, D77)
 gh workflow run run-engine.yml -f mode=check|probe|sample -f month=YYYY-MM   # Ryan approves aws-apply; a rerun resumes from the S3 shards
+cd infra/main && terraform init -backend=false -lockfile=readonly && terraform test   # the live host's switch and settings with mocked providers, no credentials (D104); CI runs it in terraform.yml's check job; `terraform test` also runs in infra/bootstrap
+make play-check      # starts serve and tracker, watches three real games go through and stops what it started (Ryan only: he signs in and plays) (D112)
+make restore-drill   # invented players, dumped as the backup task dumps them, restored into a second compose database and compared (CI runs it in the Go job)
+scripts/restore.sh <file.dump | s3://bucket/db/name.dump>   # restores a backup into the userless database ZZ_DATABASE_URL names (docs/live-host.md)
+bash loadtest/both/run.sh   # the combined load test (docs/load-test.md); run it through the load workflow (load.yml), not on the laptop
+bash loadtest/site/run.sh   # the site's load test alone (D97)
 make spark-task-check   # the zz-spark Fargate image (spark/Dockerfile --target task): tests/test_task.py with no network, S3A required (D69)
 gh workflow run run-spark.yml -f month=YYYY-MM [-f job=month|family] [-f days=n | -f overwrite=true] [-f task_id=<id>]   # month Spark job on one Fargate task (D68-D71); days writes results/smoke/..., a full run refuses a non-empty results/month=M/ without overwrite; job=family (no days) runs the loss-type family on the finished month and the engine labels, writes results/month=M/loss_type_family.json and prints it with H1/H2 (D73-D75); Ryan approves aws-apply; never while run-month runs (6 vCPU quota); 10-hour cap
 gh workflow run run-holdout.yml -f stage=parse|analyze|family|confirm   # the only path for 2026-11 (D76): parse starts the task and ends; analyze runs the engine sample, month, family and confirm jobs and prints the confirmation table; family and confirm are for recovery; Ryan approves aws-apply
@@ -159,7 +166,7 @@ Sections, in this order:
 Done and Deviations cover this session only. Open issues and questions carry forward until resolved; when one is resolved, say so once under Done, then drop it.
 
 ### Numbers and decisions
-- Measured numbers (test counts, game and row counts, runtimes, throughput, latency, cost, eval and research results) appear only in METRICS.md and the current docs/STATUS.md. Other docs, including this file, link to METRICS.md instead of stating numbers. The one exception is docs/findings.md, which may copy values from existing METRICS.md rows, each table naming its row (D82).
+- Measured numbers (test counts, game and row counts, runtimes, throughput, latency, cost, eval and research results) appear only in METRICS.md and the current docs/STATUS.md. Other docs, including this file, link to METRICS.md instead of stating numbers. The one exception is docs/findings.md, which may copy values from existing METRICS.md rows, each table naming its row (D82), and README.md's results table, which names its rows under it (D121).
 - Cite a PR-branch commit as <sha> (PR #n).
 - Every METRICS.md row has a date and commit SHA, plus the dataset month and engine version for research results. Add new rows; never edit or delete an existing row. Never round up or estimate.
 - docs/decisions.md is append-only. Each entry has an ID and date in its header ("## D<n> — <YYYY-MM-DD> — <title>") and Decision / Alternative / Why / Tradeoff lines. To revise a decision, add a new entry that says "Supersedes D<n>"; never edit an old entry.

@@ -80,7 +80,7 @@ No new resource and no new price: the family job runs on the same zz-spark task 
 | Fargate task zz-spark running job=family, only while a run-spark task runs | main | the Z2-S3b rates above: $0.31525 an hour plus $0.005 an hour for the public IPv4 address | expected to take minutes, not yet measured; the same 10 h cap (D70), so at most $3.1525 + $0.05 per run, paid from credits |
 
 ## Created by Z2-S7b (no new resource)
-No new resource and no new price: the exploratory spread job runs on the same zz-spark task definition and size as the month job, and only if Ryan starts it.
+No new resource and no new price: the exploratory spread job runs on the same zz-spark task definition and size as the month job, and only if Ryan starts it. Not used: its run on real data was dropped on 2026-12-24 (docs/plan.md).
 | Resource | Stack | Unit price | Estimate |
 | --- | --- | --- | --- |
 | Fargate task zz-spark running job=spread, only while a run-spark task runs | main | the Z2-S3b rates above: $0.31525 an hour plus $0.005 an hour for the public IPv4 address | runtime not measured; the same 10 h cap (D70), so at most $3.1525 + $0.05 per run, paid from credits |
@@ -111,6 +111,43 @@ These replace the earlier "One EC2 host" estimate of about $30 a month, which st
 | Total while on | | | $15.18 + $2.40 + $1.60 + $3.65 + $0.53 + $0.19 + $0.01 + $0.10 = $23.66, inside the $30 line |
 
 Not in the total: the final snapshot of the data volume, only after Terraform deletes the volume and until someone deletes the snapshot (at most 20 x $0.05 = $1.00 a month); data the host itself sends to the internet (calls to Lichess and AWS; that price was not read).
+
+## Live host (infra/main host.tf), not created while live_host_enabled is false
+Prices read 2026-12-24 from AWS's public price list files for us-east-2: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-2/index.csv (published 2026-12-24T01:39:42Z), https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-east-2/index.csv (published 2026-12-14T17:14:13Z) and https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/us-east-2/index.csv (published 2026-12-17T17:17:58Z). A month is 730 hours.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| EC2 instance zz-live, t3.small, Linux, on demand (USE2-BoxUsage:t3.small); standard CPU credits, so no surplus-credit charge | main | $0.0208 an hour | 730 h x $0.0208 = $15.18 a month |
+| Root volume, 30 GB gp3 (USE2-EBS:VolumeUsage.gp3), baseline IOPS and throughput | main | $0.08 per GB-month | 30 x $0.08 = $2.40 a month |
+| Data volume zz-live-data, 20 GB gp3, baseline IOPS and throughput; billed while the instance is stopped too | main | $0.08 per GB-month | 20 x $0.08 = $1.60 a month |
+| Public IPv4 address on the instance (USE2-PublicIPv4:InUseAddress) | main | $0.005 an hour | 730 h x $0.005 = $3.65 a month |
+| CloudWatch Logs /zz/live, 14-day retention (USE2-DataProcessing-Bytes, USE2-TimedStorage-ByteHrs) | main | $0.50 per GB ingested; $0.03 per GB-month stored | at most $0.53 a month if the services log 1 GB; the volume is an assumption, not measured |
+| Final snapshot of the data volume (USE2-EBS:SnapshotUsage), only after Terraform deletes the volume, until someone deletes the snapshot | main | $0.05 per GB-month | at most 20 x $0.05 = $1.00 a month; $0 while the volume exists |
+| Security group, IAM role, instance profile, Session Manager shell | main | free (no price list checked) | $0 |
+| Total while on | | | $15.18 + $2.40 + $1.60 + $3.65 + $0.53 = $23.36 a month, inside the $30 line; a final snapshot adds at most $1.00 a month after the volume is gone |
+
+Data out to the internet is not in the total: that price was not read this session.
+
+## Public address (infra/main live_public.tf), not created while live_host_enabled is false
+Prices read 2026-12-24 from AWS's public price list files: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.csv (published 2026-12-18T17:53:04Z) and https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/us-east-2/index.csv (published 2026-12-16T20:12:15Z). The price lists have no row for VPC origins or public certificates; those two come from AWS's pages named in the table.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| CloudFront requests (Global-Requests-Tier1, then US-Requests-Tier2-HTTPS) | main | first 10,000,000 a month free; then $0.0100 per 10,000 HTTPS requests in the US, $0.0120 in Europe | $0 inside the free amount |
+| CloudFront data out to visitors (Global-DataTransfer-Out-Bytes, then US- and EU-DataTransfer-Out-Bytes) | main | first 1,024 GB a month free; then $0.085 per GB | $0 inside the free amount |
+| Data between the host and CloudFront (USE2-CloudFront-Out-Bytes, USE2-CloudFront-In-Bytes) | main | $0.00 per GB | $0 |
+| VPC origin | main | no additional cost (https://aws.amazon.com/blogs/aws/introducing-amazon-cloudfront-vpc-origins-enhanced-security-and-streamlined-operations-for-your-applications/) | $0 |
+| Public certificate in us-east-1, only with live_domain | main | no additional charge (https://aws.amazon.com/certificate-manager/pricing/) | $0 |
+| Origin request policy, security group rules | main | free (no price list checked) | $0 |
+| Total | | | $0 a month inside the free amounts. A domain is bought elsewhere and is not in this table |
+
+## Daily backup (infra/main live_backup.tf), not created while live_host_enabled is false
+S3 prices are the ones already in docs/budget.md (read 2026-12-01, not re-read for Ohio). Scheduler's free amount read 2026-12-24 from https://aws.amazon.com/eventbridge/pricing/. The dump size is an assumption; nothing has been measured with real data.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| S3 bucket zz-backup-*, at most 8 dumps at a time (7 days, plus the time until S3 removes one) | main | $0.023 per GB-month | at an assumed 1 GB a dump: 8 x $0.023 = $0.19 a month; $0.00 while small |
+| S3 PUTs, 2 a day | main | $0.005 per 1,000 | under $0.01 a month |
+| EventBridge Scheduler schedule zz-live-backup, one start a day | main | first 14,000,000 invocations a month free | $0 |
+| Task zz-live-backup on the live host; IAM roles; logs in /zz/live | main | the host's own price; IAM free; logs inside the /zz/live row | $0 |
+| Download of one dump for a restore | main | inside AWS's 100 GB a month free (not re-read) | $0 |
 
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |

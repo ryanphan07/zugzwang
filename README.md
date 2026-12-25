@@ -2,15 +2,31 @@
 
 Zugzwang tests whether chess players tilt, using Lichess's open game database, and shows players who sign in with Lichess how their own results change after losses.
 
-## The finding
-Lichess players did score slightly below their own usual level after a losing run or a very fast requeue, in the discovery month and again in the held-back month, but by less than the smallest effect fixed in advance as mattering. No kind of loss was confirmed to make the next game worse or better.
-
-Method, tables and limits: [docs/findings.md](docs/findings.md). Every measurement: [METRICS.md](METRICS.md).
-
 Zugzwang is not affiliated with Chess.com or Lichess.
 
+<!-- Once the site is live: its address and two screenshots go here. -->
+
+## The finding
+Lichess players did score slightly below their own usual level after a losing run or a very fast requeue, in the discovery month and again in the held-back month, but by less than the smallest effect fixed in advance as mattering. No kind of loss was confirmed to make the next game worse or better. The method has a known bias of about that size, so this does not show that tilt is absent.
+
+![Chart: in both months the drop after a losing run and after a fast new game is far smaller than the smallest drop set in advance as mattering](docs/img/findings.svg)
+
+| measured | 2026-10 (discovery) | 2026-11 (held back) | from |
+| --- | --- | --- | --- |
+| games kept | 94,187,253 | 94,016,904 | [research rows](METRICS.md#research) |
+| players | 2,146,087 | 2,358,776 | [research rows](METRICS.md#research) |
+| next game after a losing run, score against own usual | -0.0010 | -0.0012 | [research rows](METRICS.md#research) |
+| next game after a very fast requeue | -0.0022 | -0.0024 | [research rows](METRICS.md#research) |
+| kinds of loss confirmed, of four | none | none | [research rows](METRICS.md#research) |
+
+A score of one is a win, and the floor fixed in advance was 0.01. Rows: `Spark month job ... full month` (`parse games kept`, `players`), `Discovery 2026-10` and `Holdout 2026-11` (`H1`, `H2`, `family`); the differences are rounded to four decimals.
+
+The live lane's crash test killed the session tracker with SIGKILL 36 times across 10 seeds, and no seed's final rows differed from an uninterrupted run ([live lane rows](METRICS.md#live-lane-and-load), `Tracker crash test`).
+
+Method, tables and limits: [docs/findings.md](docs/findings.md), which the site shows at `/findings`. Every measurement: [METRICS.md](METRICS.md).
+
 ## What is built
-Solid lines exist in this repository; dashed boxes and arrows are planned. The batch lane has run on AWS; the site and the live lane run only locally, and the site does not yet read the batch results.
+The batch lane has run on AWS. The site and the live lane run locally; their AWS host is Terraform, switched on with one variable, and is not live. The site shows the findings but reads no batch results.
 
 ```mermaid
 flowchart TB
@@ -26,12 +42,7 @@ flowchart TB
         athena["Athena<br/>row count checks"]
     end
 
-    subgraph site["Site, local only"]
-        web["Go sign-in and profile pages"]
-        db[("Postgres")]
-    end
-
-    subgraph live["Live lane, local only"]
+    subgraph live["Live lane"]
         follow["Go follower<br/>finished games"]
         replay["replay-games<br/>own games from local Parquet"]
         kafka["Kafka"]
@@ -39,8 +50,10 @@ flowchart TB
         coach["Session coach page<br/>actual vs expected score"]
     end
 
-    curves["Population curves on profiles"]
-    deploy["Site deployed on EC2"]
+    subgraph site["Site"]
+        web["Go sign-in, profile<br/>and findings pages"]
+        db[("Postgres")]
+    end
 
     dump --> parser --> parquet
     parquet --> engine
@@ -48,6 +61,7 @@ flowchart TB
     parquet --> spark --> results
     parquet --> athena
     results --> athena
+    results -- "findings.md, built into the site" --> web
 
     api --> web
     web <--> db
@@ -57,15 +71,14 @@ flowchart TB
     tracker --> db
     follow <--> db
     db --> coach
-    results -.-> curves -.-> db
-    web -.-> deploy
-
-    classDef planned stroke-dasharray: 5 5
-    class curves,deploy planned
 ```
 
 ## What I'd show in an interview
 - [spark/zugzwang/estimate.py](spark/zugzwang/estimate.py): the statistics, with a bootstrap that resamples players by hashing so reruns agree, and a correction for testing several things at once.
+- [internal/store/stream.go](internal/store/stream.go): the tracker's transaction. A batch's points, player states and next Kafka offset commit together or not at all.
+- [cmd/zugzwang/tracker_test.go](cmd/zugzwang/tracker_test.go): the crash test, which kills the tracker at random points and compares every row with an uninterrupted run.
+- [internal/stream/supervise.go](internal/stream/supervise.go): outage handling, which waits out a database or broker that is away and still exits on a real fault.
+- [internal/load/replay.go](internal/load/replay.go): the load test, which replays synthetic games through Kafka at a chosen rate and measures lag from produced to committed.
 - [internal/enginerun/dispatch.go](internal/enginerun/dispatch.go): the Lambda fan-out, which resumes from finished shards and reserves budget before each call so compute use stays under a cap.
 - [internal/parse/parse.go](internal/parse/parse.go): the streaming parser, with parallel workers that still write rows in input order.
 - [internal/tilt/parity_test.go](internal/tilt/parity_test.go): holds the site's Go session rules to the Spark job's, game by game.
@@ -89,7 +102,7 @@ make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per day vs Lich
 `make my-history` reads only the two configured accounts, one request at a time, and writes Parquet under `data/personal/<site>/parquet` (git-ignored); opponents appear only as salted hashes. A rerun over the same games gives the same Parquet; from Chess.com it skips earlier months already on disk, while the Lichess export is streamed again. `make reconcile` reads Parquet footers and date statistics from Hugging Face with range requests (with a download cap) and exits non-zero if any day's counts differ.
 
 ### Run the site
-Sign-in with Lichess, history import and personal profiles run locally against Postgres in Docker; the site is not deployed. Set `ZZ_CONTACT_EMAIL` and `ZZ_PLAYER_SALT` in `.env` as above, add a token key, and start it:
+Sign-in with Lichess, history import and personal profiles run locally against Postgres in Docker; the site is not live. The findings are at `/findings`, without signing in. Set `ZZ_CONTACT_EMAIL` and `ZZ_PLAYER_SALT` in `.env` as above, add a token key, and start it:
 ```
 echo "ZZ_TOKEN_KEY=$(openssl rand -base64 32)" >> .env
 make serve         # starts Postgres and Kafka, then the site
@@ -134,7 +147,7 @@ bin/zugzwang replay -in data/load/games -rate 0 -duration 30s -out data/load/run
 An event is one message, a player's or the opponent's row of a game. The report (`report.json` and a short table) has the events per second the tracker handled, the lag from produced to committed in Postgres (p50, p95, p99, maximum) and the consumer group's lag each second. `-metrics-port` serves the same numbers in Prometheus's format, and Go's pprof, on 127.0.0.1 only. A replay removes the users of its database (`ZZ_DATABASE_URL`, with the salt and brokers from the same settings as the tracker's) and refuses one where anyone has signed in; `make load-smoke` makes its own. Lag is measured with the machine's monotonic clock, so the replayer and the tracker run on one machine.
 
 ## Infrastructure
-AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, an ECS cluster with the parse and Spark tasks, the engine Lambda and the Athena tables). A Glue job is defined but switched off, because AWS denies Glue for this account. CI plans the main stack on pull requests that touch it or the code it ships, and applies from `main` only after Ryan approves the `aws-apply` environment. Priced resources are listed in [docs/budget.md](docs/budget.md).
+AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, an ECS cluster with the parse and Spark tasks, the engine Lambda and the Athena tables). A Glue job is defined but switched off, because AWS denies Glue for this account. The host for the site and the live lane is switched on with one variable, `live_host_enabled`, and is off until the site goes live. CI plans the main stack on pull requests that touch it or the code it ships, and applies from `main` only after Ryan approves the `aws-apply` environment. Priced resources are listed in [docs/budget.md](docs/budget.md).
 
 The month parse runs the same Go parser in one ECS Fargate task: it streams Lichess's monthly file over HTTPS (one connection, never stored) and uploads Parquet parts to `s3://zz-data-*/parquet/month=YYYY-MM/`, then `_parse_stats.json` and a `_SUCCESS` marker last. The image is built from the root `Dockerfile` and pushed to ECR by the Terraform apply job; a run starts only from the `Run month parse` workflow (`gh workflow run run-month.yml -f month=YYYY-MM [-f days=n]`), after Ryan approves `aws-apply`. Both the workflow and the parser refuse the holdout month; only the `Run holdout` workflow may parse it.
 

@@ -4,5 +4,8 @@
 !go.sum
 !cmd/
 !internal/
+!docs/embed.go
+!docs/findings.md
+!docs/img/findings.svg
 **/*_test.go
 internal/testflag/

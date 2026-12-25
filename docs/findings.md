@@ -30,14 +30,18 @@ The plan also said that if H1 and H2 both failed, the headline would be "most ti
 ## Results
 Each value is a difference in score per game, where a win is one, a draw a half and a loss zero. Below zero means worse. The brackets are 95% intervals.
 
+![Chart: in both months the drop after a losing run and after a fast new game is far smaller than the smallest drop set in advance as mattering](img/findings.svg)
+
+The values in the tables of this section and of the exploratory one are rounded to four decimals. The exact ones are in [METRICS.md](../METRICS.md), in the rows named under each table.
+
 ### After a losing run, after a fast requeue
 
 | test | month | difference | games tested | players |
 | --- | --- | --- | --- | --- |
-| losing run (H1) | 2026-10 | -0.0009584540284206886 [-0.0012385390805602365, -0.0006911301059656641] | 19,413,375 | 710,921 |
-| losing run (H1) | 2026-11 | -0.0012483845603392981 [-0.001528775962844035, -0.0009869618024077628] | 19,168,660 | 736,018 |
-| fast requeue (H2) | 2026-10 | -0.002178992793584268 [-0.0031840802119116962, -0.0012948081170832337] | 1,179,722 | 275,007 |
-| fast requeue (H2) | 2026-11 | -0.0023718076508793674 [-0.003373533967953161, -0.0013044721737997182] | 1,200,785 | 284,492 |
+| losing run (H1) | 2026-10 | -0.0010 [-0.0012, -0.0007] | 19,413,375 | 710,921 |
+| losing run (H1) | 2026-11 | -0.0012 [-0.0015, -0.0010] | 19,168,660 | 736,018 |
+| fast requeue (H2) | 2026-10 | -0.0022 [-0.0032, -0.0013] | 1,179,722 | 275,007 |
+| fast requeue (H2) | 2026-11 | -0.0024 [-0.0034, -0.0013] | 1,200,785 | 284,492 |
 
 Rows: `Discovery 2026-10: H1` and `H2`, `Holdout 2026-11: H1` and `H2`. All four pass the corrected test, so chance alone is an unlikely explanation. All four are below the floor, so **neither is confirmed**.
 
@@ -45,14 +49,14 @@ Rows: `Discovery 2026-10: H1` and `H2`, `Holdout 2026-11: H1` and `H2`. All four
 
 | next game after this loss, against after a plain loss | month | difference | games, both groups | players, larger group |
 | --- | --- | --- | --- | --- |
-| blunder | 2026-10 | -0.0024536038771309516 [-0.08285877853951289, 0.08035935624068383] | 934 | 762 |
-| blunder | 2026-11 | 0.08084148478093132 [0.0055918040830700046, 0.16060664730258128] | 906 | 739 |
-| time trouble | 2026-10 | -0.0009093683398589073 [-0.08761155882194215, 0.08033873796550131] | 734 | 563 |
-| time trouble | 2026-11 | 0.09003904247138925 [0.0039431757465472955, 0.17404573982209648] | 728 | 562 |
-| cheeky opening or trap | 2026-10 | 0.039114365088004845 [-0.06119721089802995, 0.13295396991988176] | 403 | 233 |
-| cheeky opening or trap | 2026-11 | 0.05844690390386942 [-0.033257626869541604, 0.1451224927126507] | 412 | 247 |
-| humiliation | 2026-10 | -0.049380734627840865 [-0.18443772225502106, 0.08139414384217197] | 242 | 170 |
-| humiliation | 2026-11 | 0.13392599337345185 [0.0019633371447187573, 0.26015491771256843] | 250 | 165 |
+| blunder | 2026-10 | -0.0025 [-0.0829, 0.0804] | 934 | 762 |
+| blunder | 2026-11 | 0.0808 [0.0056, 0.1606] | 906 | 739 |
+| time trouble | 2026-10 | -0.0009 [-0.0876, 0.0803] | 734 | 563 |
+| time trouble | 2026-11 | 0.0900 [0.0039, 0.1740] | 728 | 562 |
+| cheeky opening or trap | 2026-10 | 0.0391 [-0.0612, 0.1330] | 403 | 233 |
+| cheeky opening or trap | 2026-11 | 0.0584 [-0.0333, 0.1451] | 412 | 247 |
+| humiliation | 2026-10 | -0.0494 [-0.1844, 0.0814] | 242 | 170 |
+| humiliation | 2026-11 | 0.1339 [0.0020, 0.2602] | 250 | 165 |
 
 Rows: `Discovery 2026-10: family` and `Holdout 2026-11: family`, one per type. **None is confirmed**, and none passes the corrected test in either month. The intervals are many times wider than the floor, so these rows neither show an effect nor rule one out.
 
@@ -75,6 +79,8 @@ A method without bias would report zero for every row but the second, and -0.01 
 - **Short histories hide tilt.** The baseline comes from the same limited set of games as the losing runs, which pushes the comparison upwards. With ratings that never move, H1 still reports +0.0066 (0.0012). With ten times as many games per player, that falls to +0.0002 (0.0011).
 - **Bad days imitate tilt.** On an off day a player loses more, and so has more games after losses, without the losses causing anything.
 
+In short, the synthetic players show that the method can report a difference when there is no tilt, and can miss a true one. It can err in either direction, by about as much as the floor.
+
 We do not know how strong each one is in the real data, so we have not corrected the results for them. The small drops above could be a larger drop partly hidden, or no tilt at all.
 
 The code is `spark/tests/no_tilt_sim.py`, and the first lines of `spark/tests/test_no_tilt_bias.py` say how to rerun it. The synthetic players all play one speed, never draw, and stop playing at random.
@@ -84,12 +90,12 @@ The plan listed these as extra looks at the same games. They were not corrected 
 
 | difference in score per game | 2026-10 | 2026-11 |
 | --- | --- | --- |
-| after a losing run (H1), bullet only | 0.0013213198856406483 [0.0009018666034132172, 0.0017112741211735782] | 0.0007910726055918019 [0.00036576227440760715, 0.00119509247817722] |
-| after a losing run (H1), blitz only | -0.0032154073343592933 [-0.0035608506718531408, -0.0028463758791509564] | -0.003311293836089883 [-0.0037118069642158, -0.0029413214519132098] |
-| after a fast requeue (H2), bullet only | 0.0031321064682814943 [0.001830523002667096, 0.004423375748185014] | 0.00260750953092986 [0.0012263583986491964, 0.00408984990703908] |
-| after a fast requeue (H2), blitz only | -0.008879397060827559 [-0.010303122125531033, -0.0074419735203190935] | -0.008938299131210713 [-0.010339533715577555, -0.007452890114678947] |
-| after a losing run (H1), every player counted once | 0.018053249859839447 [0.01746895530001792, 0.018653101028397626] | 0.018459010584422824 [0.017883288305163413, 0.01902359530932572] |
-| after a fast requeue (H2), every player counted once | 0.001021497451408355 [-0.0004207071305423012, 0.002367234259874027] | 0.00026456083868306186 [-0.001125026998774278, 0.0017191727462073309] |
+| after a losing run (H1), bullet only | 0.0013 [0.0009, 0.0017] | 0.0008 [0.0004, 0.0012] |
+| after a losing run (H1), blitz only | -0.0032 [-0.0036, -0.0028] | -0.0033 [-0.0037, -0.0029] |
+| after a fast requeue (H2), bullet only | 0.0031 [0.0018, 0.0044] | 0.0026 [0.0012, 0.0041] |
+| after a fast requeue (H2), blitz only | -0.0089 [-0.0103, -0.0074] | -0.0089 [-0.0103, -0.0075] |
+| after a losing run (H1), every player counted once | 0.0181 [0.0175, 0.0187] | 0.0185 [0.0179, 0.0190] |
+| after a fast requeue (H2), every player counted once | 0.0010 [-0.0004, 0.0024] | 0.0003 [-0.0011, 0.0017] |
 
 Rows: `Exploratory, never confirmed: Holdout 2026-11: confirmation, secondary`, `h1 speed=`, `h2 speed=`, `pp:h1` and `pp:h2`. The rating groups were computed too and are in the same rows of [METRICS.md](../METRICS.md).
 

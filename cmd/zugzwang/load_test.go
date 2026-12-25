@@ -72,7 +72,7 @@ func TestReplayKeepsOrderAndCommitsOnce(t *testing.T) {
 		t.Errorf("players %d, produced %+v, tracker %d", rep.Players, rep.Produced, rep.Tracker.Events)
 	}
 	n := rep.Tracker.Counts
-	if n.Scored+n.Excluded != games || n.Excluded == 0 || n.Duplicate+n.Late+n.Unpaired+n.Rejected != 0 {
+	if n.Scored+n.Excluded != games || n.Excluded == 0 || n.Duplicate+n.Late+n.Unpaired+n.Rejected+n.Gone != 0 {
 		t.Errorf("counts %+v", n)
 	}
 	lag := rep.Tracker.LagSeconds
@@ -260,4 +260,39 @@ func readRows(t *testing.T, dir string) []features.Row {
 		t.Fatal(err)
 	}
 	return rows
+}
+
+// The replay starts the program it is told to as the tracker, and hands it the
+// warm-up, whose messages have no lag figures.
+func TestReplayTrackerBinAndWarmup(t *testing.T) {
+	t.Parallel()
+	_, _, topic := streamtest.Topic(t)
+	_, conn := storetest.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	in, dir := t.TempDir(), t.TempDir()
+	if _, err := load.Generate(ctx, load.GenOptions{Out: in, Players: 10, Games: 400, Seed: 4}); err != nil {
+		t.Fatal(err)
+	}
+	marker, script := filepath.Join(dir, "args"), filepath.Join(dir, "tracker.sh")
+	body := "#!/bin/sh\necho \"$@\" >'" + marker + "'\nexec '" + os.Args[0] + "' \"$@\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// 200 events a second for 4 s, the first 2 s of them not measured.
+	rep := replay(t, conn.Config().ConnString(), in, "-topic", topic, "-rate", "200", "-duration", "4s",
+		"-warmup", "2s", "-tracker-bin", script)
+
+	args, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatalf("the program was not started: %v", err)
+	}
+	if !strings.HasPrefix(string(args), "tracker ") || !strings.Contains(string(args), "-warmup 2s") {
+		t.Errorf("tracker arguments %q", args)
+	}
+	got := rep.Tracker
+	// About half; the exact split depends on when each message was sent.
+	if got.Events != rep.Produced.Events || got.MeasuredEvents <= got.Events/4 || got.MeasuredEvents >= got.Events*3/4 {
+		t.Errorf("events %d of %d sent, measured %d", got.Events, rep.Produced.Events, got.MeasuredEvents)
+	}
 }
