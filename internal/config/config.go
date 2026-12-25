@@ -29,6 +29,8 @@ type Config struct {
 	StockfishPath string // ZZ_STOCKFISH_PATH, the engine binary the labeler runs (D59)
 	DataBucket    string // ZZ_DATA_BUCKET, the zz-data-* bucket the Lambda handler reads parts from (D63)
 	DatabaseURL   string // ZZ_DATABASE_URL, the Postgres serve uses (D79)
+	BackupDir     string // ZZ_BACKUP_DIR, where the backup task's dump is
+	BackupBucket  string // ZZ_BACKUP_BUCKET, the zz-backup-* bucket
 	TokenKey      string // ZZ_TOKEN_KEY, base64 of the 32-byte key that encrypts Lichess tokens (D79)
 	BaseURL       string // ZZ_BASE_URL, the address players open; the OAuth redirect is under it
 	Listen        string // ZZ_LISTEN, the address serve binds
@@ -52,6 +54,8 @@ func Load(envFile string) (Config, error) {
 		StockfishPath: os.Getenv("ZZ_STOCKFISH_PATH"),
 		DataBucket:    os.Getenv("ZZ_DATA_BUCKET"),
 		DatabaseURL:   os.Getenv("ZZ_DATABASE_URL"),
+		BackupDir:     os.Getenv("ZZ_BACKUP_DIR"),
+		BackupBucket:  os.Getenv("ZZ_BACKUP_BUCKET"),
 		TokenKey:      os.Getenv("ZZ_TOKEN_KEY"),
 		BaseURL:       strings.TrimRight(os.Getenv("ZZ_BASE_URL"), "/"),
 		Listen:        os.Getenv("ZZ_LISTEN"),

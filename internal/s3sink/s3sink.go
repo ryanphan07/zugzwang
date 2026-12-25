@@ -5,6 +5,8 @@ package s3sink
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -141,6 +143,37 @@ func (s *S3) Clear(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// PutChecked uploads f in one request and returns its size. S3 refuses a body
+// that does not have the length and SHA-256 sent with it, and the checksum it
+// answers with must be the same, so it needs no read permission to verify. One
+// request is all or nothing: an interrupted upload leaves no object. S3 allows
+// 5 GB this way.
+func (s *S3) PutChecked(ctx context.Context, name string, f *os.File) (int64, error) {
+	h := sha256.New()
+	size, err := io.Copy(h, f)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return 0, err
+	}
+	sum := base64.StdEncoding.EncodeToString(h.Sum(nil))
+	out, err := s.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:         aws.String(s.bucket),
+		Key:            aws.String(s.prefix + name),
+		Body:           f,
+		ContentLength:  aws.Int64(size),
+		ChecksumSHA256: aws.String(sum),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("upload %s: %w", name, err)
+	}
+	if got := aws.ToString(out.ChecksumSHA256); got != sum {
+		return 0, fmt.Errorf("upload %s: S3 reports checksum %q, sent %q", name, got, sum)
+	}
+	return size, nil
 }
 
 // ErrNotFound is Get's error for a key that does not exist.
