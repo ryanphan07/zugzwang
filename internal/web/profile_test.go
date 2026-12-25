@@ -31,7 +31,7 @@ func TestProfileSaysHowFarLosingRunsCanBeOff(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sec := section{Site: "lichess", Title: "Lichess"}
-			sec.fill(tc.cells, time.Unix(0, 0), nil)
+			sec.fill(tc.cells, time.Unix(0, 0))
 			var out bytes.Buffer
 			if err := templates.ExecuteTemplate(&out, "layout", page{Data: profileView{Sections: []section{sec}}}); err != nil {
 				t.Fatal(err)

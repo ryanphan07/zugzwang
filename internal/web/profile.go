@@ -48,7 +48,6 @@ type rowView struct {
 	Games    int
 	Value    string
 	Interval string
-	Personal bool // unshrunk
 }
 
 var (
@@ -61,9 +60,9 @@ var (
 	streakNames = map[string]string{"0": "None", "1": "1 loss", "2": "2 losses", "3+": "3 or more losses"}
 )
 
-// fill turns stored cells into tables, shrinking each toward its cohort curve
-// if there is one (D80).
-func (s *section) fill(cells []tilt.Cell, computed time.Time, curves map[store.CellKey]tilt.Prior) {
+// fill turns stored cells into tables of the player's own numbers; nothing is
+// shrunk toward a population curve (D120).
+func (s *section) fill(cells []tilt.Cell, computed time.Time) {
 	if len(cells) == 0 {
 		return
 	}
@@ -79,12 +78,8 @@ func (s *section) fill(cells []tilt.Cell, computed time.Time, curves map[store.C
 			for _, band := range bands {
 				key := store.CellKey{SpeedClass: speed, Dimension: dimension, Band: band}
 				c := byKey[key]
-				var prior *tilt.Prior
-				if p, ok := curves[key]; ok {
-					prior = &p
-				}
-				e := tilt.Shrink(c, prior)
-				row := rowView{Label: names[band], Games: c.Games, Value: "–", Interval: "–", Personal: !e.Shrunk}
+				e := tilt.Shrink(c, nil)
+				row := rowView{Label: names[band], Games: c.Games, Value: "–", Interval: "–"}
 				if e.Known {
 					row.Value, row.Interval = signed(e.Value), signed(e.Low)+" to "+signed(e.High)
 				}
