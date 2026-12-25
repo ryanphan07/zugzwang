@@ -70,6 +70,9 @@ func newLichess(t *testing.T) *lichess {
 func (l *lichess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	l.calls = append(l.calls, r.URL.Path+"?"+r.URL.RawQuery)
+	// The games as they are when the request is logged: a test that has seen the
+	// request in calls can add a game and know this export does not hold it.
+	games := slices.Clone(l.games)
 	refused := l.refuse[r.URL.Path] > 0
 	if refused {
 		l.refuse[r.URL.Path]--
@@ -103,9 +106,7 @@ func (l *lichess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			l.t.Errorf("export without since: %q", r.URL.RawQuery)
 		}
 		user := strings.TrimPrefix(r.URL.Path, "/api/games/user/")
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		for _, g := range slices.Backward(l.games) { // newest first, as Lichess does
+		for _, g := range slices.Backward(games) { // newest first, as Lichess does
 			if (g.white == user || g.black == user) && g.result != "*" && g.at.UnixMilli() >= since {
 				io.WriteString(w, g.pgn())
 			}

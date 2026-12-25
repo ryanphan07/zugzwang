@@ -14,7 +14,7 @@
 # starts that could end later than this after the start).
 #
 # Results go to data/loadboth/<time>/ (git-ignored): summary.md, each run's
-# files and the CPU profiles. A missed target is a result: the exit status is
+# files and CPU profiles. A missed target is a result: the exit status is
 # not 0 only if it could not measure. Needs Docker, Go, taskset and 3 CPUs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -134,11 +134,11 @@ read -ra gen_cpus <<<"$(seq -s ' ' 2 $((cpus - 1)))"
 
 oom_killed() { [[ $(docker inspect -f '{{.State.OOMKilled}}' "$1" 2>/dev/null) == true ]]; }
 
-# measure NAME FACTOR WARMUP SECONDS PROFILE(yes|no): one run of both loads on
+# measure NAME FACTOR WARMUP SECONDS: one run of both loads on
 # new containers and empty databases. It leaves in $out/NAME what loadcheck
 # reads. It fails the script only if the run could not be measured.
 measure() {
-  local name=$1 f=$2 warmup=$3 seconds=$4 profile=$5
+  local name=$1 f=$2 warmup=$3 seconds=$4
   local run="$out/$name" page_rate event_rate
   page_rate=$(times "$PAGE_RATE" "$f")
   event_rate=$(times "$EVENT_RATE" "$f")
@@ -204,10 +204,9 @@ measure() {
   sql zz_siteload -c 'SELECT pg_stat_statements_reset()' >/dev/null
   local sut_from gen_from
   sut_from=$(cpu_ticks "${sut_cpus[@]}") gen_from=$(cpu_ticks "${gen_cpus[@]}")
-  if [[ $profile == yes ]]; then
-    sleep "$((seconds / 4))"
-    take_profiles "$run"
-  fi
+  # Every run, as no step is known to be the last one until it has ended.
+  sleep "$((seconds / 4))"
+  take_profiles "$run"
 
   if ! wait "$k6"; then
     tail -n 20 "$run/k6.txt" >&2
@@ -267,7 +266,7 @@ take_profiles() {
     fi
     docker run --rm --name "$LOAD_PROJECT-profile-$name" --cpuset-cpus "$LOAD_GEN_CPUS" --network "container:$target" \
       --user "$LOAD_USER" -v "$run:/out" --entrypoint wget grafana/k6:1.4.2 \
-      -q -O "/out/$name.pprof" "http://127.0.0.1:$port/debug/pprof/profile?seconds=$PROFILE_SECONDS" \
+      -q -T "$((PROFILE_SECONDS * 2))" -O "/out/$name.pprof" "http://127.0.0.1:$port/debug/pprof/profile?seconds=$PROFILE_SECONDS" \
       >"$run/profile-$name.log" 2>&1 &
     pids+=($!)
     jobs_started+=($!)
@@ -292,14 +291,15 @@ statements() {
       replace(left(regexp_replace(query, '\s+', ' ', 'g'), 160), '|', '\|'))
     FROM (SELECT datname, s.*, row_number() OVER (PARTITION BY dbid ORDER BY total_exec_time DESC) AS place
       FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid) ranked
-    WHERE place <= 8 ORDER BY datname, place"
+    WHERE place <= 10 ORDER BY datname, place"
 }
 
 for ((i = 1; i <= RUNS; i++)); do
-  measure "target-$i" 1 "$WARMUP_SECONDS" "$MEASURE_SECONDS" yes
+  measure "target-$i" 1 "$WARMUP_SECONDS" "$MEASURE_SECONDS"
 done
 
 stopped=""
+last_step=""
 if [[ $STEPS != none ]]; then
   if [[ $STEPS == auto ]]; then
     if [[ $("$work/loadcheck" median "$out") == held ]]; then
@@ -314,10 +314,42 @@ if [[ $STEPS != none ]]; then
       stopped="No time was left for factor $f or those after it."
       break
     fi
-    measure "step-$f" "$f" "$STEP_WARMUP_SECONDS" "$STEP_SECONDS" no
+    measure "step-$f" "$f" "$STEP_WARMUP_SECONDS" "$STEP_SECONDS"
+    last_step="step-$f"
     [[ $("$work/loadcheck" held "$out/step-$f") == held ]] || break
   done
 fi
+
+# where_time_goes RUN TITLE: the profiles, the services' CPU use and the
+# statements of one run, for the summary.
+where_time_goes() {
+  local dir="$out/$1" name
+  echo
+  echo "### From $2"
+  for name in site tracker; do
+    echo
+    echo "#### CPU profile of the $name, ${PROFILE_SECONDS} s"
+    echo '```'
+    if [[ -s $dir/$name.pprof ]]; then
+      go tool pprof -top -nodecount=25 "$dir/$name.pprof" 2>/dev/null
+      echo
+      echo "by cumulative time:"
+      go tool pprof -top -cum -nodecount=25 "$dir/$name.pprof" 2>/dev/null
+    else
+      echo "no profile was taken"
+    fi
+    echo '```'
+  done
+  echo
+  echo "#### Each service while the profiles were taken"
+  echo '```'
+  cat "$dir/stats.txt" 2>/dev/null || echo "not taken"
+  echo '```'
+  echo
+  echo "#### Postgres statements in the counted part (pg_stat_statements)"
+  echo
+  cat "$dir/statements.md"
+}
 
 commit=$(git rev-parse --short HEAD)
 # A pull request's checkout is a merge commit; load.yml names the branch's commit.
@@ -343,31 +375,9 @@ fi
   echo
   echo "## Where the time goes"
   echo
-  echo "From the first target run. As the tools print it."
-  first="$out/target-1"
-  for name in site tracker; do
-    echo
-    echo "### CPU profile of the $name, ${PROFILE_SECONDS} s"
-    echo '```'
-    if [[ -s $first/$name.pprof ]]; then
-      go tool pprof -top -nodecount=25 "$first/$name.pprof" 2>/dev/null
-      echo
-      echo "by cumulative time:"
-      go tool pprof -top -cum -nodecount=25 "$first/$name.pprof" 2>/dev/null
-    else
-      echo "no profile was taken"
-    fi
-    echo '```'
-  done
-  echo
-  echo "### Each service while the profiles were taken"
-  echo '```'
-  cat "$first/stats.txt" 2>/dev/null || echo "not taken"
-  echo '```'
-  echo
-  echo "### Postgres statements in the counted part (pg_stat_statements)"
-  echo
-  cat "$first/statements.md"
+  echo "As the tools print it."
+  where_time_goes target-1 "the first target run"
+  [[ -z $last_step ]] || where_time_goes "$last_step" "the last step that ran, factor ${last_step#step-}"
 } >"$out/summary.md"
 
 cat "$out/summary.md"
