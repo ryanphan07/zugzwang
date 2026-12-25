@@ -67,6 +67,8 @@ type world struct {
 	issued    []string
 	revoked   []string
 	noRevoke  bool
+
+	hangRevoke atomic.Bool // the revoke is never answered
 }
 
 func newWorld(t *testing.T, owner string, change ...func(*Options)) *world {
@@ -125,6 +127,10 @@ func (w *world) newBrowser() *http.Client {
 }
 
 func (w *world) lichess(rw http.ResponseWriter, r *http.Request) bool {
+	if w.hangRevoke.Load() && r.Method == http.MethodDelete && r.URL.Path == "/api/token" {
+		<-r.Context().Done() // before the lock, which other requests need
+		return true
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch r.Method + " " + r.URL.Path {
@@ -522,6 +528,26 @@ func TestDeleteAgainstStalledDatabase(t *testing.T) {
 
 	status, page = w.body(w.browser.PostForm(w.url+"/account/delete", nil))
 	if status != http.StatusOK || !strings.Contains(page, "access to your Lichess account was revoked") || w.count("users") != 0 {
+		t.Errorf("second delete = %d with %d users left\n%s", status, w.count("users"), page)
+	}
+}
+
+// The deletion's deadline covers the revoke too, not only the database.
+func TestDeleteDeadlineCoversTheRevoke(t *testing.T) {
+	w := newWorld(t, "", func(o *Options) { o.deleteWait = 500 * time.Millisecond })
+	w.get("/auth/login")
+	w.profile()
+
+	w.hangRevoke.Store(true)
+	w.browser.Timeout = 10 * time.Second // revokeWait is longer than this
+	status, page := w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusInternalServerError || !strings.Contains(page, "Not everything was deleted") {
+		t.Errorf("delete with a hanging revoke = %d\n%s", status, page)
+	}
+	w.hangRevoke.Store(false)
+
+	status, page = w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusOK || w.count("users") != 0 {
 		t.Errorf("second delete = %d with %d users left\n%s", status, w.count("users"), page)
 	}
 }
