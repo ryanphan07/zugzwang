@@ -20,8 +20,8 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/stream"
 )
 
-// metricsHost is the only address the tracker's metrics and profiles are served
-// on: there is no flag to widen it.
+// metricsHost is the only address metrics and profiles are served on: there is
+// no flag to widen it.
 const metricsHost = "127.0.0.1"
 
 func runLoadgen(ctx context.Context, args []string) error {
@@ -53,8 +53,10 @@ func runReplay(ctx context.Context, args []string) error {
 	topic := fs.String("topic", "", "an unused topic, which is kept; empty means a new one, deleted after")
 	batch := fs.Int("batch", 0, "the tracker's -batch")
 	port := fs.Int("metrics-port", 0, "the tracker's -metrics-port")
+	warmup := fs.Duration("warmup", 0, "the tracker's -warmup; -duration includes it")
+	trackerBin := fs.String("tracker-bin", "", "program started as the tracker, with the tracker's arguments; empty means this one")
 	if err := fs.Parse(args); err != nil || *in == "" || *out == "" || !(*rate >= 0) || math.IsInf(*rate, 1) ||
-		*duration < 0 || *batch < 0 || !validPort(*port) || fs.NArg() > 0 {
+		*duration < 0 || *batch < 0 || *warmup < 0 || !validPort(*port) || fs.NArg() > 0 {
 		return errUsage
 	}
 	cfg, db, err := openStream(ctx)
@@ -62,17 +64,19 @@ func runReplay(ctx context.Context, args []string) error {
 		return err
 	}
 	defer db.Close()
-	self, err := os.Executable()
-	if err != nil {
-		return err
+	bin := *trackerBin
+	if bin == "" {
+		if bin, err = os.Executable(); err != nil {
+			return err
+		}
 	}
 	rep, err := load.Run(ctx, load.Options{
 		In: *in, Out: *out, Rate: *rate, Duration: *duration, Topic: *topic,
 		Brokers: strings.Split(cfg.KafkaBrokers, ","), Salt: cfg.PlayerSalt, Store: db,
 		Tracker: func(ctx context.Context, topic, group, report string) *exec.Cmd {
 			// It reads the same settings: this process's environment is its own.
-			cmd := exec.CommandContext(ctx, self, "tracker", "-topic", topic, "-group", group, "-report", report,
-				"-batch", strconv.Itoa(*batch), "-metrics-port", strconv.Itoa(*port))
+			cmd := exec.CommandContext(ctx, bin, "tracker", "-topic", topic, "-group", group, "-report", report,
+				"-batch", strconv.Itoa(*batch), "-metrics-port", strconv.Itoa(*port), "-warmup", warmup.String())
 			cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr // stdout is for the table
 			return cmd
 		},
@@ -90,19 +94,29 @@ func validPort(p int) bool { return p >= 0 && p <= 65535 }
 // metricsServer serves the tracker's /metrics, and Go's /debug/pprof, on
 // 127.0.0.1 until stop is called. Port 0 takes a free one.
 func metricsServer(port int, m *stream.Metrics, counts func() stream.Counts) (addr net.Addr, stop func(), err error) {
-	listener, err := net.Listen("tcp", net.JoinHostPort(metricsHost, strconv.Itoa(port)))
+	addr, stop, err = localServer(port, metricsHandler(m, counts))
 	if err != nil {
 		return nil, nil, fmt.Errorf("metrics: %w", err)
 	}
-	srv := &http.Server{Handler: metricsHandler(m, counts), ReadHeaderTimeout: 5 * time.Second}
+	slog.Info("metrics on", "address", "http://"+addr.String()+"/metrics")
+	return addr, stop, nil
+}
+
+// localServer serves h on 127.0.0.1 only, until stop is called. Port 0 takes a
+// free one.
+func localServer(port int, h http.Handler) (addr net.Addr, stop func(), err error) {
+	listener, err := net.Listen("tcp", net.JoinHostPort(metricsHost, strconv.Itoa(port)))
+	if err != nil {
+		return nil, nil, err
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		if err := srv.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
-			slog.Warn("metrics server ended", "error", err)
+			slog.Warn("local server ended", "error", err)
 		}
 	}()
-	slog.Info("metrics on", "address", "http://"+listener.Addr().String()+"/metrics")
 	return listener.Addr(), func() {
 		srv.Close() // a profile in progress is cut off; nothing waits for it
 		<-done
@@ -117,10 +131,15 @@ func metricsHandler(m *stream.Metrics, counts func() stream.Counts) http.Handler
 			slog.Warn("metrics not sent", "error", err)
 		}
 	})
+	handlePprof(mux)
+	return mux
+}
+
+// handlePprof adds Go's /debug/pprof to a mux that only a localServer serves.
+func handlePprof(mux *http.ServeMux) {
 	mux.HandleFunc("/debug/pprof/", pprof.Index)
 	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
-	return mux
 }

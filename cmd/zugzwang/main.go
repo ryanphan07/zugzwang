@@ -39,12 +39,12 @@ const usage = `usage:
   zugzwang reconcile -in DIR -month YYYY-MM
   zugzwang label -in DIR -out DIR [-workers n] [-limit n] [-site chesscom|lichess]
   zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket zz-data-... [-concurrency n] [-holdout]
-  zugzwang serve     (the site, and followed players' finished Lichess games into Kafka; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
-  zugzwang tracker [-group name] [-topic name] [-batch n] [-session-timeout d] [-metrics-port p] [-report file]     (scores games from Kafka into Postgres)
+  zugzwang serve [-pprof-port p]     (the site, and followed players' finished Lichess games into Kafka; needs Postgres, ZZ_TOKEN_KEY and the other variables in .env.example)
+  zugzwang tracker [-group name] [-topic name] [-batch n] [-session-timeout d] [-metrics-port p] [-report file] [-warmup d]     (scores games from Kafka into Postgres)
   zugzwang replay-games -in DIR -user LICHESS_ID [-site lichess|chesscom] [-topic name]     (a signed-in player's games into Kafka)
   zugzwang play-check [-serve-log f -tracker-log f -serve-pid n -tracker-pid n -out f] [-mask f]     (watches real games go through; run by make play-check)
   zugzwang loadgen -out DIR [-players n] [-games n] [-seed s]     (synthetic players' games as Parquet)
-  zugzwang replay -in DIR [-rate events/s] [-duration d] [-out DIR] [-metrics-port p] [-batch n] [-topic name]     (loadgen's games through Kafka into a tracker, measured)
+  zugzwang replay -in DIR [-rate events/s] [-duration d] [-out DIR] [-metrics-port p] [-batch n] [-topic name] [-warmup d] [-tracker-bin path]     (loadgen's games through Kafka into a tracker, measured)
   zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
 
 var errUsage = errors.New(usage)
@@ -83,10 +83,7 @@ func run(ctx context.Context, args []string) error {
 	case "engine-run":
 		return runEngineRun(ctx, args[1:])
 	case "serve":
-		if len(args) > 1 {
-			return errUsage
-		}
-		return runServe(ctx)
+		return runServe(ctx, args[1:])
 	case "tracker":
 		return runTracker(ctx, args[1:])
 	case "play-check":

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
@@ -24,8 +26,23 @@ var lichessBaseURL = history.LichessBaseURL
 
 // runServe wires the site together (D78-D80). One sources.Client is shared by
 // sign-in, imports and the follower, so the whole process sends one request at
-// a time (D2).
-func runServe(ctx context.Context) (err error) {
+// a time (D2). -pprof-port serves Go's profiler on 127.0.0.1, apart from the
+// site and off by default.
+func runServe(ctx context.Context, args []string) (err error) {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	pprofPort := fs.Int("pprof-port", 0, "serve /debug/pprof on 127.0.0.1 at this port; 0 means off")
+	if err := fs.Parse(args); err != nil || !validPort(*pprofPort) || fs.NArg() > 0 {
+		return errUsage
+	}
+	if *pprofPort != 0 {
+		mux := http.NewServeMux()
+		handlePprof(mux)
+		_, stop, err := localServer(*pprofPort, mux)
+		if err != nil {
+			return fmt.Errorf("serve: profiler: %w", err)
+		}
+		defer stop()
+	}
 	cfg, err := config.Load(".env")
 	if err != nil {
 		return err
