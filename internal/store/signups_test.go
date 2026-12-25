@@ -1,10 +1,12 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -133,5 +135,21 @@ func TestSignupsWithoutTheTable(t *testing.T) {
 	}
 	if _, err := s.Signups(ctx); !errors.Is(err, store.ErrNoSignupDays) {
 		t.Errorf("error = %v, want ErrNoSignupDays", err)
+	}
+}
+
+// What both signups commands print, read through a URL as they read it.
+func TestPrintSignups(t *testing.T) {
+	s, conn := storetest.New(t)
+	ctx := context.Background()
+	if _, err := s.SignIn(ctx, "alice", []byte("t"), []byte("h"), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := store.PrintSignups(ctx, conn.Config().ConnString(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := " 1\nfirst_signins_total 1\naccounts_now 1\nfollowing_now 0\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("missing %q in:\n%s", want, &out)
 	}
 }

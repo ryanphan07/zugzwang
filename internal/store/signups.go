@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -48,4 +50,38 @@ func (s *Store) Signups(ctx context.Context) (Signups, error) {
 		return Signups{}, fmt.Errorf("read signups: %w", err)
 	}
 	return out, nil
+}
+
+// Report is the text both signups commands print.
+func (c Signups) Report() string {
+	var b strings.Builder
+	total := 0
+	for _, d := range c.Days {
+		fmt.Fprintf(&b, "%s %d\n", d.Day.Format(time.DateOnly), d.Players)
+		total += d.Players
+	}
+	fmt.Fprintf(&b, "first_signins_total %d\naccounts_now %d\nfollowing_now %d\n", total, c.AccountsNow, c.FollowingNow)
+	b.WriteString("These are first sign-ins, not different people: a player who deleted their data and came back counts again.\n")
+	return b.String()
+}
+
+// PrintSignups writes the report for the database at url. It never migrates
+// it (D108), and its errors show nothing of url.
+func PrintSignups(ctx context.Context, url string, out io.Writer) error {
+	// pgx would read an empty URL as "the local server".
+	if url == "" {
+		return errors.New("ZZ_DATABASE_URL is not set")
+	}
+	s, err := Open(ctx, url)
+	if err != nil {
+		// The cause is dropped: it quotes parts of the URL.
+		return errors.New("cannot open the database: check ZZ_DATABASE_URL and that Postgres is running")
+	}
+	defer s.Close()
+	counts, err := s.Signups(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(out, counts.Report())
+	return err
 }

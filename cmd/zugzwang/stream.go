@@ -111,8 +111,8 @@ func runTracker(ctx context.Context, args []string) error {
 	stopSampling()
 	<-sampled
 	n := t.Counts()
-	fmt.Printf("scored=%d\nexcluded=%d\nduplicate=%d\nlate=%d\nunpaired=%d\nrejected=%d\nwall_time=%s\n",
-		n.Scored, n.Excluded, n.Duplicate, n.Late, n.Unpaired, n.Rejected, time.Since(start).Round(time.Millisecond))
+	fmt.Printf("scored=%d\nexcluded=%d\nduplicate=%d\nlate=%d\nunpaired=%d\nrejected=%d\ngone=%d\nwall_time=%s\n",
+		n.Scored, n.Excluded, n.Duplicate, n.Late, n.Unpaired, n.Rejected, n.Gone, time.Since(start).Round(time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("tracker: %w", err)
 	}
