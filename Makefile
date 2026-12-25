@@ -1,4 +1,4 @@
-.PHONY: lint test check postgres stream-up serve tracker tilt-golden restore-drill build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke play-check
+.PHONY: lint test check postgres stream-up serve tracker tilt-golden restore-drill live-prepare live-check live-rebuild-check build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke play-check
 
 DAYS ?= 3
 
@@ -53,6 +53,23 @@ DRILL_POSTGRES ?= postgres
 
 restore-drill: $(DRILL_POSTGRES)
 	scripts/restore-drill.sh
+
+# For Ryan's terminal only, never a session's: applies infra/bootstrap, stores
+# the two secrets and takes the switch-on pull request out of draft
+# (docs/runbook.md, "Go live").
+live-prepare:
+	@test -n "$(PROFILE)" || { echo "usage: make live-prepare PROFILE=<aws profile> [DRY_RUN=1]"; exit 2; }
+	@scripts/live-prepare.sh $(if $(DRY_RUN),--dry-run) "$(PROFILE)"
+
+# Looks at the live site from outside; signs nobody in.
+live-check:
+	@test -n "$(URL)" || { echo "usage: make live-check URL=https://<address>"; exit 2; }
+	@scripts/live-check.sh "$(URL)"
+
+# The live host's containers and a restore, from a copy of the repository, with
+# no AWS.
+live-rebuild-check:
+	scripts/live-rebuild-check.sh
 
 # A 30-second replay of synthetic games through the real tracker, to show that
 # the load tool works; its numbers are not results. It has its own database in
