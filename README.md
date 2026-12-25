@@ -9,6 +9,8 @@ Zugzwang is not affiliated with Chess.com or Lichess.
 ## The finding
 Lichess players did score slightly below their own usual level after a losing run or a very fast requeue, in the discovery month and again in the held-back month, but by less than the smallest effect fixed in advance as mattering. No kind of loss was confirmed to make the next game worse or better. The method has a known bias of about that size, so this does not show that tilt is absent.
 
+![Chart: in both months the drop after a losing run and after a fast new game is far smaller than the smallest drop set in advance as mattering](docs/img/findings.svg)
+
 | measured | 2026-10 (discovery) | 2026-11 (held back) | from |
 | --- | --- | --- | --- |
 | games kept | 94,187,253 | 94,016,904 | [research rows](METRICS.md#research) |

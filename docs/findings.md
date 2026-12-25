@@ -30,6 +30,8 @@ The plan also said that if H1 and H2 both failed, the headline would be "most ti
 ## Results
 Each value is a difference in score per game, where a win is one, a draw a half and a loss zero. Below zero means worse. The brackets are 95% intervals.
 
+![Chart: in both months the drop after a losing run and after a fast new game is far smaller than the smallest drop set in advance as mattering](img/findings.svg)
+
 The values in the tables of this section and of the exploratory one are rounded to four decimals. The exact ones are in [METRICS.md](../METRICS.md), in the rows named under each table.
 
 ### After a losing run, after a fast requeue

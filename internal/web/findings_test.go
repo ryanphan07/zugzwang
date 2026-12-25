@@ -38,6 +38,9 @@ func TestFindingsPage(t *testing.T) {
 	if headings == 0 {
 		t.Error("found no headings in the document")
 	}
+	if !strings.Contains(page, `<figure class="chart">`+"\n"+docs.Chart) {
+		t.Error("the page lacks the chart")
+	}
 	if !strings.Contains(page, "<footer><span>Zugzwang is not affiliated with Chess.com or Lichess.</span>") {
 		t.Error("the page lacks the footer's not-affiliated line")
 	}
