@@ -13,6 +13,7 @@
 {{if or .Games .Following}}{{if .LongTooFew}}<p class="quiet">After 10 games this page also compares your longer run.</p>
 {{else}}<p>Since you turned this on: {{.LongActual}} from {{.LongGames}} games, predicted {{.LongPredicted}}. With these ratings, chance alone moves that by up to about {{.LongRange}} points either way. Ratings adjust to your results, so over a long time these two numbers stay close for almost everyone.</p>{{end}}{{end}}
 {{if .Following}}<form method="post" action="/following"><input type="hidden" name="on" value="false"><button type="submit">Stop following</button></form>
+{{else if .SignInAgain}}<p>Zugzwang can no longer read your games from Lichess, so following is off. <a href="/auth/login">Sign in with Lichess again</a>, then turn it back on.</p>
 {{else}}<p>Turn this on and Zugzwang reads each rated Lichess game after it ends. It never acts during a game.</p>
 <form method="post" action="/following"><input type="hidden" name="on" value="true"><button type="submit">Follow my games</button></form>{{end}}
 {{end}}

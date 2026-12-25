@@ -789,3 +789,9 @@ Decision: the summary calls a step's miss the generator's, and no limit of the s
 Alternative: call the site idle below some CPU figure.
 Why: a site waiting on Postgres can leave the CPUs quiet and still be what is slow; a new CPU threshold would have been chosen after a run had been seen.
 Tradeoff: a slow Kafka can hold the replayer back and be put down to the generator; the CPU figures are beside it.
+
+## D124 — 2026-12-25 — A token of no use is remembered in memory; a slow export is kept in parts
+Decision: when the stored token is refused (401, 403) or cannot be opened, the follower turns following off and remembers that sealed token in memory; while following is off and it is still the stored one, the session page asks to sign in again. LichessSinceURL asks oldest first (sort=dateAsc), and an export that runs out of time sends the games that arrived whole before the next one starts from there.
+Alternative: a database column for the reason; deleting the token row; opening the token in the page handler, which covers only the wrong-key case; cutting the catch-up into slices of 300 as imports do.
+Why: no schema change, and a new sign-in seals to different bytes, so the request ends by itself. Newest first, keeping a part would move the mark past older games for good.
+Tradeoff: after a restart the page shows only that following is off until it is turned on again and fails again. A long catch-up still holds the site's one request slot for up to 10 minutes per part.

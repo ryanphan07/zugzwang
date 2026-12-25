@@ -117,7 +117,7 @@ func runServe(ctx context.Context, args []string) (err error) {
 		Lichess: auth.NewLichess(lichessBaseURL, cfg.BaseURL, client),
 		Cookies: &auth.Cookies{Sealer: sealer, Secure: strings.HasPrefix(cfg.BaseURL, "https://"), Now: time.Now},
 		IsOwner: opts.IsOwner, OwnerChessCom: cfg.ChessComUser,
-		FollowState: follower.State, BehindCloudFront: cloudFront, Metrics: metrics,
+		FollowState: follower.State, TokenRefused: follower.Refused, BehindCloudFront: cloudFront, Metrics: metrics,
 	})
 	if err != nil {
 		return err

@@ -217,3 +217,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go, k6, Kafka, PostgreSQL (`pg_stat_statements`), Docker Compose (`cpuset`, memory limits), pprof, GitHub Actions.
 **Measured:** METRICS.md rows of 2026-12-25 whose metric starts with "Load test".
 **Unverified:** no run on AWS; one run of this code.
+
+## 2026-12-25 — z3-s03q-stuck-players
+**Built:** A followed player whose token cannot be used is asked to sign in again, account deletion has a deadline, and a missed-games export that times out keeps what arrived.
+**How:** Go context deadlines, AES-GCM open failure handling, ascending Lichess export with a follow mark, tests with a paced fake Lichess and locked Postgres tables.
+**Measured:** none.
+**Unverified:** fake Lichess and local Postgres and Kafka only.

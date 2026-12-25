@@ -356,6 +356,10 @@ func TestRevokedToken(t *testing.T) {
 	if n := w.lichess.count("/api/stream/event"); n != 3 {
 		t.Errorf("%d stream requests, want two opens and the refused one", n)
 	}
+	sealed, err := w.store.Token(context.Background(), "zzfx_alice")
+	if err != nil || !w.follower.Refused("zzfx_alice", sealed) {
+		t.Errorf("the refused token is not reported: %v", err)
+	}
 	if !w.following("zzfx_bruno") {
 		t.Error("the other player's flag was cleared")
 	}
@@ -599,5 +603,69 @@ func TestEndToEnd(t *testing.T) {
 	var rejected int
 	if err := w.db.QueryRow(context.Background(), `SELECT count(*) FROM stream_rejects`).Scan(&rejected); err != nil || rejected != 0 {
 		t.Errorf("%d messages rejected, %v", rejected, err)
+	}
+}
+
+// An export that takes longer than the limit must still get somewhere: what came
+// before the limit is sent, and the next one starts there.
+func TestSlowExportGoesOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.signIn("zzfx_alice")
+	var want []string
+	for i := range 12 {
+		id := fmt.Sprintf("game%04d", i+1)
+		w.lichess.add(game{id: id, white: "zzfx_alice", black: "zzfx_oak", at: noon.Add(time.Duration(i) * time.Minute)})
+		want = append(want, id)
+	}
+	w.lichess.pace = 200 * time.Millisecond // all 12 take 2.4 s
+	w.run(func(o *follow.Options) { o.FetchTimeout = time.Second })
+	w.until("the mark reaches the last game", func() bool {
+		var at time.Time
+		err := w.db.QueryRow(context.Background(), `SELECT last_game_at FROM follow_marks WHERE user_id = $1`, "zzfx_alice").Scan(&at)
+		return err == nil && at.Equal(noon.Add(11*time.Minute))
+	})
+
+	since := w.lichess.since("zzfx_alice")
+	if len(since) < 2 || since[0] == since[1] {
+		t.Errorf("exports since %v, want each to start later than the one before", since)
+	}
+	// The game a part ends with comes again in the next one.
+	n := 12 + len(since) - 1
+	if got := slices.Compact(w.games(w.messages(2 * n)["zzfx_alice"])); !slices.Equal(got, want) {
+		t.Errorf("games on the topic = %v, want %v", got, want)
+	}
+}
+
+// A token sealed with another key can never be opened: following is turned off
+// as for a refused one, with one warning and no second try.
+func TestUnopenableToken(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.signIn("zzfx_alice")
+	other, err := auth.NewSealer(bytes.Repeat([]byte{4}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := other.Seal([]byte("token-zzfx_alice"), "zzfx_alice")
+	if _, err := w.store.SignIn(context.Background(), "zzfx_alice", sealed, []byte("session-2"), time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	w.run()
+	w.until("following is turned off", func() bool { return !w.following("zzfx_alice") })
+	time.Sleep(200 * time.Millisecond) // several polls and backoffs
+
+	log := w.logs.String()
+	if n := strings.Count(log, "level=WARN"); n != 1 || !strings.Contains(log, "cannot be opened") {
+		t.Errorf("want one warning that says why:\n%s", log)
+	}
+	if strings.Contains(log, "token-zzfx") {
+		t.Error("the log holds the token")
+	}
+	if n := w.lichess.count("/api/"); n != 0 {
+		t.Errorf("%d requests to Lichess, want none", n)
+	}
+	if !w.follower.Refused("zzfx_alice", sealed) || w.follower.Refused("zzfx_alice", []byte("newer")) {
+		t.Error("the follower should report this token as refused, and no other")
 	}
 }

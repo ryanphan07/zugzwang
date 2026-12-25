@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"math"
 	"net/http"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/coach"
 	"github.com/ryanphan07/zugzwang/internal/follow"
 	"github.com/ryanphan07/zugzwang/internal/history"
+	"github.com/ryanphan07/zugzwang/internal/store"
 	"github.com/ryanphan07/zugzwang/internal/tilt"
 )
 
@@ -19,6 +21,7 @@ type sessionView struct {
 	Following                 bool
 	Connected, Connecting     bool // at most one of these and Full, and only while following
 	Full                      bool
+	SignInAgain               bool // only while not following
 	Games                     int
 	GameWord                  string
 	Actual, Predicted         string
@@ -75,6 +78,14 @@ func (s *site) session(w http.ResponseWriter, r *http.Request) {
 	if following && s.FollowState != nil {
 		state := s.FollowState(user)
 		view.Connected, view.Connecting, view.Full = state == follow.Connected, state == follow.Connecting, state == follow.Full
+	}
+	if !following && s.TokenRefused != nil {
+		sealed, err := s.Store.Token(r.Context(), user)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.broken(w, "read token", err)
+			return
+		}
+		view.SignInAgain = s.TokenRefused(user, sealed)
 	}
 	title := "This session"
 	if now.Games > 0 && s.Now().Sub(current.End) >= tilt.SessionGapS*time.Second {

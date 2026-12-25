@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,6 +67,8 @@ type world struct {
 	issued    []string
 	revoked   []string
 	noRevoke  bool
+
+	hangRevoke atomic.Bool // the revoke is never answered
 }
 
 func newWorld(t *testing.T, owner string, change ...func(*Options)) *world {
@@ -124,6 +127,10 @@ func (w *world) newBrowser() *http.Client {
 }
 
 func (w *world) lichess(rw http.ResponseWriter, r *http.Request) bool {
+	if w.hangRevoke.Load() && r.Method == http.MethodDelete && r.URL.Path == "/api/token" {
+		<-r.Context().Done() // before the lock, which other requests need
+		return true
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	switch r.Method + " " + r.URL.Path {
@@ -491,5 +498,73 @@ func TestSignInsAreCounted(t *testing.T) {
 		if strings.Contains(text, secret) {
 			t.Errorf("the metrics hold %q", secret)
 		}
+	}
+}
+
+// A database that does not answer must not hold a deletion for ever, and a
+// second press finishes it.
+func TestDeleteAgainstStalledDatabase(t *testing.T) {
+	w := newWorld(t, "", func(o *Options) { o.deleteWait = 500 * time.Millisecond })
+	w.get("/auth/login")
+	w.profile()
+
+	// The session lookup still works; reading the token and deleting do not.
+	ctx := context.Background()
+	tx, err := w.db.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "LOCK TABLE tokens IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	w.browser.Timeout = 10 * time.Second // no deadline would fail here, not hang
+	status, page := w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusInternalServerError || !strings.Contains(page, "Not everything was deleted") {
+		t.Errorf("delete during the stall = %d\n%s", status, page)
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	status, page = w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusOK || !strings.Contains(page, "access to your Lichess account was revoked") || w.count("users") != 0 {
+		t.Errorf("second delete = %d with %d users left\n%s", status, w.count("users"), page)
+	}
+}
+
+// The deletion's deadline covers the revoke too, not only the database.
+func TestDeleteDeadlineCoversTheRevoke(t *testing.T) {
+	w := newWorld(t, "", func(o *Options) { o.deleteWait = 500 * time.Millisecond })
+	w.get("/auth/login")
+	w.profile()
+
+	w.hangRevoke.Store(true)
+	w.browser.Timeout = 10 * time.Second // revokeWait is longer than this
+	status, page := w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusInternalServerError || !strings.Contains(page, "Not everything was deleted") {
+		t.Errorf("delete with a hanging revoke = %d\n%s", status, page)
+	}
+	w.hangRevoke.Store(false)
+
+	status, page = w.body(w.browser.PostForm(w.url+"/account/delete", nil))
+	if status != http.StatusOK || w.count("users") != 0 {
+		t.Errorf("second delete = %d with %d users left\n%s", status, w.count("users"), page)
+	}
+}
+
+func TestSessionAsksToSignInAgain(t *testing.T) {
+	var refused atomic.Bool
+	w := newWorld(t, "", func(o *Options) {
+		o.TokenRefused = func(_ string, sealed []byte) bool { return len(sealed) > 0 && refused.Load() }
+	})
+	w.get("/auth/login")
+	w.profile()
+	const ask = "Sign in with Lichess again"
+	if _, page := w.get("/session"); strings.Contains(page, ask) {
+		t.Error("asked to sign in again with a usable token")
+	}
+	refused.Store(true)
+	if _, page := w.get("/session"); !strings.Contains(page, ask) || strings.Contains(page, "Follow my games") {
+		t.Errorf("want the request to sign in again:\n%s", page)
 	}
 }

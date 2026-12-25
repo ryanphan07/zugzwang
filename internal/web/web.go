@@ -29,6 +29,8 @@ var files embed.FS
 const (
 	signInWait = 45 * time.Second // all of sign-in's Lichess calls; an import may hold the request slot
 	revokeWait = 30 * time.Second
+	// deleteWait is for all of an account deletion: the revoke and the database.
+	deleteWait = revokeWait + 10*time.Second
 
 	healthWait = 2 * time.Second // under pageWait, so /healthz itself says what is wrong
 
@@ -49,6 +51,10 @@ type Options struct {
 	OwnerChessCom string
 	// FollowState is how a followed player stands; nil means the page says nothing.
 	FollowState func(user string) follow.State
+	// TokenRefused reports that following was turned off because this stored token
+	// is of no use; nil means the page never asks for a new sign-in.
+	TokenRefused func(user string, sealed []byte) bool
+	deleteWait   time.Duration // 0 means the constant; tests shorten it
 	// BehindCloudFront says that only CloudFront can reach this server, so its
 	// request headers can be believed.
 	BehindCloudFront bool
@@ -67,6 +73,9 @@ type site struct {
 func New(o Options) (http.Handler, error) {
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.deleteWait == 0 {
+		o.deleteWait = deleteWait
 	}
 	s := &site{Options: o, pages: map[string]*template.Template{}}
 	for _, name := range []string{"home", "profile", "session", "about", "findings", "message"} {
@@ -215,7 +224,7 @@ func (s *site) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := s.Lichess.AccountID(ctx, token)
 	if err != nil {
-		s.revoke(r.Context(), []string{token})
+		s.revoke(context.WithoutCancel(r.Context()), []string{token})
 		s.signInFailed(w, err)
 		return
 	}
@@ -223,7 +232,7 @@ func (s *site) callback(w http.ResponseWriter, r *http.Request) {
 	replaced, err := s.Store.SignIn(ctx, user, s.Sealer.Seal([]byte(token), user), hash, expires)
 	if err != nil {
 		s.Cookies.EndSession(w)
-		s.revoke(r.Context(), []string{token})
+		s.revoke(context.WithoutCancel(r.Context()), []string{token})
 		s.broken(w, "store sign-in", err)
 		return
 	}
@@ -231,7 +240,7 @@ func (s *site) callback(w http.ResponseWriter, r *http.Request) {
 	// A second sign-in gets a new token; the one it replaces would otherwise stay
 	// valid at Lichess with no row left to revoke it from.
 	if old, err := s.Sealer.Open(replaced, user); err == nil && string(old) != token {
-		s.revoke(r.Context(), []string{string(old)})
+		s.revoke(context.WithoutCancel(r.Context()), []string{string(old)})
 	}
 	if !s.Importer.Start(user) {
 		s.message(w, http.StatusServiceUnavailable, "Many imports are waiting", "You are signed in, but the import queue is full. Please sign in again later to import your games.")
@@ -250,10 +259,11 @@ func (s *site) signInFailed(w http.ResponseWriter, err error) {
 	s.message(w, http.StatusBadGateway, "Sign-in did not finish", "Lichess did not confirm the sign-in. Please try again.")
 }
 
-// revoke ends tokens at Lichess even if the browser has gone away, and reports
-// whether every one is now dead.
+// revoke ends tokens at Lichess within revokeWait, or ctx's deadline if that is
+// sooner, and reports whether every one is now dead. A caller that must go on
+// after the browser leaves passes a context that ignores that.
 func (s *site) revoke(ctx context.Context, tokens []string) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeWait)
+	ctx, cancel := context.WithTimeout(ctx, revokeWait)
 	defer cancel()
 	ok := true
 	for _, t := range tokens {
@@ -309,7 +319,8 @@ func (s *site) reimport(w http.ResponseWriter, r *http.Request) {
 
 // deleteAccount is "Sign out and delete my data": stop the import, revoke the
 // token, delete every row, drop the cookie. The rows go even if Lichess does not
-// answer; the page then says the token is still listed there.
+// answer; the page then says the token is still listed there. If the rows cannot
+// be deleted in time, the sign-in stays, so that a second press can finish.
 func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	// SameSite=Lax already keeps other sites' posts signed out. This also stops
 	// another port on the same host, which counts as the same site.
@@ -318,7 +329,10 @@ func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Importer.Cancel(user) // also frees the request slot the revoke needs
-	ctx := context.WithoutCancel(r.Context())
+	// A browser that goes away does not stop a deletion, but a stalled database
+	// must not hold the request for ever.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.deleteWait)
+	defer cancel()
 	revoked := false
 	if sealed, err := s.Store.Token(ctx, user); err == nil {
 		if token, err := s.Sealer.Open(sealed, user); err == nil {
@@ -326,7 +340,9 @@ func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.DeleteUser(ctx, user); err != nil {
-		s.broken(w, "delete user", err)
+		slog.Error("delete user", "error", err)
+		s.message(w, http.StatusInternalServerError, "Not everything was deleted",
+			"Zugzwang could not delete all of your data just now. Please wait a minute, then open your profile and press \"Sign out and delete my data\" again.")
 		return
 	}
 	s.Cookies.EndSession(w)
