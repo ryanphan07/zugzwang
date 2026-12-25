@@ -1,5 +1,7 @@
 """How much the change after a losing run differs from player to player (exploratory).
 
+Not used: the run on real data was dropped on 2026-12-24 (docs/plan.md).
+
     python -m zugzwang.spread --month YYYY-MM --data <dir or s3a://bucket> [--overwrite] [--holdout]
 
 Reads the month job's player_games (results/month=M/) and splits each player's

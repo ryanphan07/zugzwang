@@ -109,6 +109,35 @@ func (n Numbers) GamesHeld() bool { return n.LagP99 <= LagLimit && n.SentShare >
 // Held says whether both were.
 func (n Numbers) Held() bool { return n.PagesHeld() && n.GamesHeld() }
 
+// GeneratorLimit says why a run's miss is the load generators' own and no limit
+// of the system under test. It is "" for a run that held, and for one where
+// anything missed could be the system's.
+func (r Run) GeneratorLimit() string {
+	n := r.Numbers()
+	if n.Held() || r.Problem != "" || r.Pages == nil || r.Games == nil {
+		return ""
+	}
+	var reasons []string
+	if !n.PagesHeld() {
+		// The pages that were sent met the target, so only those k6 dropped
+		// made the miss: the site was not what kept its virtual users waiting.
+		p := r.Pages
+		if p.Dropped == 0 || p.Sent == 0 || float64(p.Good)/float64(p.Sent) < PageShare {
+			return ""
+		}
+		reasons = append(reasons, "k6 dropped requests while the pages it did send met the target")
+	}
+	if !n.GamesHeld() {
+		g := r.Games
+		short := g.Produced.Exhausted || g.Produced.PerSecond/r.Asked.EventRate < RateShare
+		if !short || g.Tracker.MeasuredEvents == 0 || g.Tracker.LagSeconds.P99 > LagLimit {
+			return ""
+		}
+		reasons = append(reasons, "the replayer could not reach its rate")
+	}
+	return strings.Join(reasons, ", and ")
+}
+
 // Median takes each number's median over the runs on its own; Worst its worst.
 // With an even number of runs the median is the worse of the middle two.
 func Median(runs []Run) Numbers { return pick(runs, func(n int) int { return n / 2 }) }
@@ -263,6 +292,11 @@ func Summary(w io.Writer, target, steps []Run) error {
 				percent(n.GoodShare), number(n.P95, "", 1), percent(n.SentShare), number(n.LagP99, "", 3), sut, gen, why(r))
 		}
 		line("\n%s", LastHeld(target, steps))
+		for _, r := range steps {
+			if reason := r.GeneratorLimit(); reason != "" {
+				line("\n**The load generator was the limit at ×%g: %s. This is not a limit of the site.**", r.Asked.Factor, reason)
+			}
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

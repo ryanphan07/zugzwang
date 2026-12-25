@@ -29,6 +29,8 @@ on:
       - ".github/workflows/terraform.yml"
       - "cmd/**"
       - "internal/**"
+      - "docs/embed.go"
+      - "docs/findings.md"
       - "go.mod"
       - "go.sum"
       - "Dockerfile"
@@ -46,6 +48,8 @@ on:
       - "monitoring/**"
       - "cmd/**"
       - "internal/**"
+      - "docs/embed.go"
+      - "docs/findings.md"
       - "go.mod"
       - "go.sum"
       - "Dockerfile"
@@ -67,10 +71,10 @@ env:
   AWS_REGION: us-east-2
   # Paths whose last commit names the parser image (D45). Keep in step with
   # the trigger paths above.
-  PARSER_PATHS: cmd internal go.mod go.sum Dockerfile .dockerignore
+  PARSER_PATHS: cmd internal docs/embed.go docs/findings.md go.mod go.sum Dockerfile .dockerignore
   # Paths whose last commit names the engine image (D63): what
   # engine/Dockerfile copies from the repository root.
-  ENGINE_PATHS: cmd internal go.mod go.sum engine .dockerignore
+  ENGINE_PATHS: cmd internal docs/embed.go docs/findings.md go.mod go.sum engine .dockerignore
   # Paths whose last commit names the Spark image (D69): what
   # spark/Dockerfile's task stage copies or installs.
   SPARK_PATHS: spark/Dockerfile spark/pyproject.toml spark/uv.lock spark/zugzwang
