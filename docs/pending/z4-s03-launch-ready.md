@@ -38,3 +38,4 @@ Tradeoff: writing something new in findings.md may mean extending the converter,
 - Z4: findings page, README and plan are ready for launch; no screenshots or address yet.
 - Not verified: how /findings and the README's table and diagram look in a browser; the engine image with the two new files was built by CI only.
 - Open: README.md has a commented line for the address and two screenshots once the site is live.
+- CI fix: `TestFinishedGame` could fail because the fake Lichess (internal/follow/fake_test.go) logged an export before reading its games, so a game added by the test could be in it. A test-only change; the follower is unchanged.
