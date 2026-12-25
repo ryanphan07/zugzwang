@@ -296,5 +296,7 @@ func (m *Metrics) WritePrometheus(w io.Writer, counts Counts) error {
 	} {
 		line("%s{outcome=%q} %d", outcomes, o.name, o.n)
 	}
+	// Apart from the outcomes: a player leaving is no fault of a message (D109).
+	value("zugzwang_tracker_departed_total", "counter", "Messages from players who deleted their account.", float64(counts.Gone))
 	return err
 }

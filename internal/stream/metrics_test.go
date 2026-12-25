@@ -91,7 +91,7 @@ func TestMetricsPrometheus(t *testing.T) {
 	m.sample(at, 40)
 	m.sample(at.Add(time.Second), 7)
 	var out bytes.Buffer
-	if err := m.WritePrometheus(&out, Counts{Scored: 1, Rejected: 2}); err != nil {
+	if err := m.WritePrometheus(&out, Counts{Scored: 1, Rejected: 2, Gone: 5}); err != nil {
 		t.Fatal(err)
 	}
 	sample := regexp.MustCompile(`^[a-z_]+(\{[a-z]+="[^"]*"\})? -?[0-9.e+-]+$`)
@@ -110,6 +110,7 @@ func TestMetricsPrometheus(t *testing.T) {
 		"zugzwang_tracker_consumer_lag_max_messages 40\n",
 		`zugzwang_tracker_outcomes_total{outcome="scored"} 1` + "\n",
 		`zugzwang_tracker_outcomes_total{outcome="rejected"} 2` + "\n",
+		"zugzwang_tracker_departed_total 5\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, &out)

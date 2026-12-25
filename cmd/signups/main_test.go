@@ -24,7 +24,7 @@ func TestReport(t *testing.T) {
 		{"two days", store.Signups{Days: []store.SignupDay{day(3, 2), day(5, 4)}, AccountsNow: 5, FollowingNow: 1},
 			"2026-12-03 2\n2026-12-05 4\nfirst_signins_total 6\naccounts_now 5\nfollowing_now 1\n" + note},
 	} {
-		if got := report(tc.in); got != tc.want {
+		if got := tc.in.Report(); got != tc.want {
 			t.Errorf("%s: report =\n%s\nwant\n%s", tc.name, got, tc.want)
 		}
 	}
@@ -36,7 +36,7 @@ func TestRunErrorsHideTheURL(t *testing.T) {
 		{"not a URL", "postgres://someone:hunter2@[bad", "cannot open the database"},
 		{"nothing listening", "postgres://someone:hunter2@127.0.0.1:1/secretdb?connect_timeout=2", "cannot open the database"},
 	} {
-		err := run(context.Background(), tc.url, io.Discard)
+		err := store.PrintSignups(context.Background(), tc.url, io.Discard)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: error = %v, want %q", tc.name, err, tc.want)
 			continue
