@@ -1,10 +1,12 @@
 package web
 
 import (
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 
 	"github.com/ryanphan07/zugzwang/docs"
 	"github.com/ryanphan07/zugzwang/internal/markdown"
@@ -27,11 +29,27 @@ func findingsLink(target string) string {
 	return to
 }
 
-// findingsHTML converts the embedded document.
+// chartLine is the one line of the document that shows the chart.
+var chartLine = regexp.MustCompile(`(?m)^!\[[^\]]*\]\(img/findings\.svg\)$`)
+
+// findingsHTML converts the embedded document. The chart goes into the page
+// itself, so it needs no route of its own and no change to the content security
+// policy: it uses no style and loads nothing.
 func findingsHTML() (template.HTML, error) {
-	out, err := markdown.ToHTML(docs.Findings, findingsLink)
-	// The converter escapes all text, and the document is part of the build.
-	return template.HTML(out), err
+	parts := chartLine.Split(docs.Findings, -1)
+	if len(parts) != 2 {
+		return "", fmt.Errorf("the document shows the chart %d times, want once", len(parts)-1)
+	}
+	for i, part := range parts {
+		out, err := markdown.ToHTML(part, findingsLink)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = out
+	}
+	// The converter escapes all text, and the document and chart are part of
+	// the build.
+	return template.HTML(parts[0] + `<figure class="chart">` + "\n" + docs.Chart + "</figure>\n" + parts[1]), nil
 }
 
 func (s *site) showFindings(w http.ResponseWriter, r *http.Request) {

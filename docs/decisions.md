@@ -695,7 +695,102 @@ Alternative: count the users table; keep a salted hash of each Lichess name; a p
 Why: deletion removes the users row, so counting it would shrink. A salted hash of a name is still personal data. Nobody has decided on a public counter. The count cannot be rebuilt later, so it starts before the first real sign-in.
 Tradeoff: repeat sign-ups after deletion are counted again. Every new player's sign-in updates the same row, so they commit one after another. A day with a count of 1 says that one person first signed in that day, though not who.
 
-## D109 — 2026-12-25 — A token of no use is remembered in memory; a slow export is kept in parts
+## D109 — 2026-12-24 — A player who has left is counted apart from a broken message
+Decision: the tracker's counts gain `gone` (messages with reason no_user). `rejected` keeps undecodable, unknown_version, invalid_message and unknown_player. stream_rejects still stores all five. Each committed batch with any of them writes one log line after the commit: partition, first and last offset, and the number per reason; Warn if a broken one is among them, Info if all are no_user. It has no message, key or user ID.
+Alternative: stop storing no_user; change the alarm rule to filter by reason; one log line per message.
+Why: deleting your data while games are queued is normal use, and an alarm on rejected messages must not fire for it. A line per batch cannot fill the log in a flood, and a rolled-back batch is read again, so it is logged only once committed.
+Tradeoff: if the users table were lost, every message would count as gone and an alarm on rejected would stay quiet; the log line and the count still show it. A process that dies between the commit and the log line loses that line; stream_rejects still has the rows.
+
+## D110 — 2026-12-24 — The live services: four ECS services on the host's network, listening on the host only
+Decision: infra/main/live_services.tf describes zz-live-postgres, zz-live-kafka, zz-live-site and zz-live-tracker behind `live_host_enabled`, each an ECS service with one task, launch type EC2, minimum healthy 0 %, maximum 100 % and zone rebalancing off. Tasks use host networking and every program listens on 127.0.0.1 only, except the site, which since D113 listens on the host's private address so that CloudFront can reach it. Declared port mappings publish nothing there; they make ECS hold the port until the old task has stopped. Every container has a soft and a hard memory limit, with swap left at Docker's default. One execution role, zz-live-exec, pulls zz-parser, writes to /zz/live and reads four SSM parameters; there are no task roles (the backup task of D117 is a separate task with one). The Postgres password is one parameter, given to Postgres as POSTGRES_PASSWORD and to the Go programs as PGPASSWORD, so ZZ_DATABASE_URL is plain text. Postgres exits while the password is the placeholder. Kafka's JMX agent is kept off, because by default it opens a random port on every address. The apply job pushes the parser image before the full plan.
+Alternative: one task with all containers; Docker's bridge network with addresses between containers; a script that waits for Postgres; systemd units or docker compose on the host.
+Why: a crash or a deploy of one service leaves the others running, and ECS restarts it with no code here. The tracker's metrics page is bound to 127.0.0.1 by design, and Kafka and Postgres need no address reachable from outside. The site and the tracker exit when Postgres is not up, and ECS starts them again, which is the start order.
+Tradeoff: the metadata hop limit of 1 protects the instance's credentials only behind Docker's bridge. On the host network a program taken over in a container can reach them: they can pull zz images, write to one log group and act as this host's ECS agent, which receives the credentials of zz-live-exec and so the four secrets. Processes on the host also share 127.0.0.1, so Kafka, which has no password, is open to all of them. A deploy is a short outage of that service. The memory limits are starting values that nobody has measured on the host.
+
+## D111 — 2026-12-24 — The profile says how far its losing-run number can be off
+Decision: the losing-run number is computed as before. One paragraph under the streak table, for each speed with games, gives the simulation's result for three or more losses (constants in internal/tilt/profile.go). The sentence promising cohort curves is gone; the code that would use curves stays. Population curves on profiles are dropped (Ryan, 2026-12-24).
+Alternative: change how the number is computed (measures B and C of TestProfileBiasReport), or hide the table.
+Why: no measure in the simulation was unbiased in every world (METRICS.md "profile bias" rows), and a reader should know the size of the error.
+Tradeoff: the values come from invented players, one speed (blitz) and assumed constants, and are shown under bullet too. The test compares them with recorded METRICS rows, not with a fresh run, because the two worlds took 35.44 s under -race (limit set by the brief: 20 s).
+
+## D112 — 2026-12-24 — `make play-check` judges the first real games
+Decision:
+- `scripts/play-check.sh` handles `.env`, the compose services and the processes; `zugzwang play-check` (internal/playcheck) watches. It reads the database, the topic (no consumer group, no commits) and the two logs, and writes only its report under data/play-check/.
+- It stops only what it started: its own serve and tracker, and the containers that were not running.
+- A game passes with exactly one game_points row, its own side on the topic once (more only after "follow interrupted", because the follower then sends the last game again), and the session page's query and arithmetic equal to the table's sum.
+- "Connected to Lichess" and the import's end come from the site's log, because neither is stored.
+- Limits: 30 minutes for each step before the first game, 25 minutes for the next game, 1 minute to score a sent game.
+Alternative: the watcher in bash; a new status route; the watcher signing itself in to read /session.
+Why: Go is testable against the compose database and the fake Lichess. A route or a session row would change the site, or write to the database, for a check.
+Tradeoff: the watcher matches log wording, so renaming those log messages breaks it (the test uses a text handler for the follower's line and a written sample for the import's). The page itself is compared only in the test.
+
+## D113 — 2026-12-24 — The public address: CloudFront with a VPC origin, let in by CloudFront's own security group
+Decision: infra/main/live_public.tf puts a CloudFront distribution in front of the site, behind `live_host_enabled`. It reaches the host through a VPC origin, on the host's private address, port 8080, over plain HTTP inside AWS. The site listens on that address; Postgres, Kafka and the tracker's metrics stay on 127.0.0.1. The one inbound rule names the security group CloudFront makes for VPC origins as its source, and aws_vpc_security_group_rules_exclusive removes any other rule. HTTP is redirected; HTTP/2 and 3 are on; pages use the managed policy CachingDisabled and get every header, cookie and query string plus CloudFront-Viewer-Address and CloudFront-Viewer-TLS; `/static/*` uses CachingOptimized and is kept 5 minutes. There are no access logs. ZZ_BASE_URL is the distribution's own address, or `live_domain` once its certificate is issued. `live_base_url` is now empty by default and only overrides that.
+Alternative: a custom origin on the instance's public DNS name, open to CloudFront's managed prefix list, with a secret header; a load balancer (about $16 a month, from memory); Caddy with Let's Encrypt on the host and ports 80 and 443 open.
+Why: AWS's page on VPC origins (https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html, read 2026-12-24) describes origins in private subnets, but does not rule a public one out: its steps for an existing distribution test and promote the VPC origin first and make the subnet private afterwards. The prefix list was not used although the page offers it: it holds the addresses of every AWS customer's distributions, and this host has a public address (it needs one, because there is no NAT gateway), so a stranger's distribution could reach the site and send any visitor address. CachingDisabled also matters for safety: under other policies CloudFront keeps error pages for 10 seconds even with no-store and may answer simultaneous visitors with one response (https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/HTTPStatusCodes.html). The site's "Many imports are waiting" page is such an error page and sets a session cookie.
+Tradeoff: AWS does not say in so many words that a public subnet works; the first apply shows it. If it does not, the fallback is the custom origin above. A VPC origin cannot be changed while in use, so a new machine gets a new one (create_before_destroy). Terraform applies that order to everything the VPC origin depends on, so a replaced host is now created before the old one is removed; the data disk still moves only after the old machine has stopped. The last leg is not encrypted, but stays inside AWS.
+
+## D114 — 2026-12-24 — live_domain moves the site in two applies, with no second setting
+Decision: setting `live_domain` requests a certificate in us-east-1 and prints the DNS records in the output `live_dns_records`. The alias, the certificate and the base URL change only when the certificate's status is ISSUED, which the next apply sees.
+Alternative: aws_acm_certificate_validation, which holds the apply open until the DNS record exists, while the record is known only after an apply; a second on/off variable.
+Why: the first apply always succeeds and the site keeps running on the free address meanwhile.
+Tradeoff: the second apply has to be started by hand (rerun the workflow). Moving signs everyone out, because cookies belong to one address. After the move the free address still shows pages, but a sign-in started there ends in "Sign-in expired".
+
+## D115 — 2026-12-24 — A limit on sign-in requests per visitor, in memory
+Decision: /auth/login and /auth/callback together take 20 requests per visitor in 10 minutes, then answer 429. A visitor is an IPv4 address or an IPv6 /64, read from CloudFront-Viewer-Address only when ZZ_BEHIND_CLOUDFRONT is true, otherwise from the connection. At most 10,000 visitors are remembered per window; further new ones are refused. The site also refuses connections older than TLS 1.2, using CloudFront-Viewer-TLS, and sends HSTS (one year) when its address is https. The other security headers were already sent.
+Alternative: a limit on /auth/login only; AWS WAF (monthly cost, out of scope); a limit in Postgres.
+Why: /auth/login never calls Lichess. The callback does, and one login cookie can be replayed there with made-up codes for 10 minutes, each time using the one Lichess slot (D2). On its free address CloudFront always accepts TLS 1.0, whatever is configured (https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/DownloadDistValuesGeneral.html), so the site has to refuse it.
+Tradeoff: people behind one shared address share 10 sign-ins per 10 minutes. An attacker with many addresses is not stopped. Files under /static/ that CloudFront already holds are still sent over old TLS. A restart forgets the counts.
+
+## D116 — 2026-12-24 — One bootstrap change for the rest of the live lane
+Decision: zz-apply may also pass /zz/ roles to EventBridge Scheduler. The workload boundary gains ecs:RunTask on zz-* task definitions in cluster zz, iam:PassRole on /zz/ roles to ECS tasks, and sns:Publish to zz-* topics.
+Alternative: also listing CloudFront, certificates, S3, SNS, CloudWatch and Scheduler for zz-apply.
+Why: zz-apply has PowerUserAccess, which already allows all of those, including the service-linked role for VPC origins (https://docs.aws.amazon.com/aws-managed-policy/latest/reference/PowerUserAccess.html, v12). Narrow statements next to it would allow nothing new and would look like a limit that is not there. zz-backup-* needs nothing in the boundary, which already has s3:*.
+Tradeoff: zz-apply stays as wide as D39 made it; the names are narrow only for passing roles and for workloads. The boundary now contains one IAM action.
+
+## D117 — 2026-12-24 — A daily dump of the live database, kept seven days, with a restore tested on every pull request
+Decision: behind `live_host_enabled`, infra/main/live_backup.tf makes the bucket zz-backup-<account id> (not versioned, public access blocked, SSE-S3, TLS only, `force_destroy = false`, objects expire after 7 days) and EventBridge Scheduler starts one ECS task on the host daily at 10:00 UTC. Its first container (the postgres image) runs internal/backup/dump.sh, which writes `pg_dump --format=custom` and a `.tables` file (row count and order-independent checksum of every table) from one exported snapshot; the second (`zugzwang backup-upload`) uploads both with single PutObject requests, the dump last, checks the checksum S3 answers with, logs bytes and seconds and removes the local files. The task role may only `s3:PutObject` under `db/`. Objects are `db/<UTC time>-<schema version>.dump` and `.tables`. scripts/restore.sh restores, in one transaction, into a database with no users, runs `zugzwang restore-check`, then empties `stream_offsets` and `stream_rejects`. `make restore-drill` and internal/backup's tests run the same scripts.
+Alternative: a prefix of the data bucket (versioned, so expired objects would live on); point-in-time recovery with WAL archiving; EBS snapshots; a cron job on the host; computing the checksums after the dump.
+Why: nearly every row belongs to a player, so copies must expire on their own. One snapshot means a busy site cannot make a good dump look wrong. Kafka is on the same disk as Postgres: on a new, empty topic the tracker stops for good at the first stored offset. The follower fetches again from `follow_marks`, and scored games are skipped (D88), so clearing the offsets is safe also when Kafka survived.
+Tradeoff: up to a day is lost. S3 removes an expired object at the first midnight UTC after it is 7 days old, so a copy lasts a little over 7 days. A restore brings back players who deleted their data after the dump was made. Nothing alerts when a backup fails. A single PutObject stops at 5 GB. Only the checksum of the upload is compared (it covers the size); reading the object back would need a read permission the role does not have.
+
+## D118 — 2026-12-24 — One load test for the site and the tracker, targets fixed first, on GitHub's runner
+Decision: docs/load-test.md fixes 50 profile pages a second (95 of 100 good in under 300 ms) and 500 messages a second (99th percentile lag at most 5 s), both at once, 3 runs of 5 minutes after 1 minute of warm-up, judged by the median, on a standard GitHub runner. Postgres, Kafka, site and tracker share 2 CPUs (`cpuset`) with the live memory limits; k6 and the replayer use the others. Then both rates are multiplied step by step until a target is missed. A missed target does not fail the job. `loadcheck` (Go) takes the verdicts.
+Alternative: run on the AWS host; run on the laptop; judge in shell.
+Why: the runner costs nothing and starts clean, the laptop is shared with other work, and verdict rules in Go have tests.
+Tradeoff: not AWS: another processor and disk, no CPU-credit throttling, a bridge network. A step is shorter than a target run. The limits are copied into compose.yaml by hand, so a change in Terraform does not reach the test by itself.
+
+## D119 — 2026-12-24 — The load test's hooks: another program as the tracker, a warm-up, a loopback profiler
+Decision: `replay -tracker-bin` starts a given program with the tracker's arguments (loadtest/both/tracker.sh runs it in a limited container); `-warmup` on replay and tracker leaves the first messages out of the lag figures, while events and throughput still count them; `serve -pprof-port` serves Go's profiler on 127.0.0.1 on its own port. The profiles are fetched from containers that share the service's network namespace.
+Alternative: put the replayer under the tracker's limits; a second replay for warm-up; pprof routes on the site's own listener.
+Why: the generator must be outside the limits; a second replay would start a cold tracker; the public listener must never serve a profiler.
+Tradeoff: `tracker.sh` handles the signal itself, because `docker compose run` ends with 130 after SIGTERM and `docker start --attach` can leave before the report is written.
+
+## D120 — 2026-12-24 — Population curves, the spread run and the Chess.com delay test are dropped
+Decision: Ryan dropped for good: population curves on profiles, the run of the player-spread job (D98) on real data, and the Chess.com delay test (D11's test, D78's condition). So the owner's Chess.com games get reports after a session, never a live session coach. docs/plan.md marks the three as dropped and Z3's gate no longer asks for them. The code (spark/zugzwang/spread.py, cmd/chessdelay, the cohort-curve code) and its tests stay, not used.
+Alternative: build them; delete the code.
+Why: they add work and nothing a reader or a player needs.
+Tradeoff: a profile with few games is not shrunk toward any curve and stays "personal only"; how much players differ in tilt is never measured, so a small average may hide large differences; whether Chess.com games appear fast enough for a live coach is never known.
+
+## D121 — 2026-12-24 — The README may copy results from METRICS.md
+Decision: README.md has a table of measured results. Its values come from existing METRICS.md rows, which the text under the table names; differences in score are rounded to four decimals, as in docs/findings.md, whose tables are now rounded too. This supersedes D82 where it keeps numbers out of every other document, for README.md only, and where it says findings.md copies values, now rounded.
+Alternative: a table with words and links only.
+Why: brief Z4-S3 asks for a table of measured results on the first screen.
+Tradeoff: a corrected METRICS.md row now means editing the README too.
+
+## D122 — 2026-12-24 — The site shows docs/findings.md itself
+Decision: /findings is docs/findings.md, embedded by the Go package in docs/ and converted once at start by internal/markdown, which knows only the Markdown the document uses and refuses the rest, so CI fails on anything new. Links to other files lead to the repository on GitHub. docs/embed.go and docs/findings.md are now inputs of the parser and engine images (Dockerfiles, .dockerignore, terraform.yml's path lists).
+Alternative: a Markdown library (none is in go.mod); a second copy as an HTML template.
+Why: one text, no new dependency.
+Tradeoff: writing something new in findings.md may mean extending the converter, and an edit to it rebuilds both Go images.
+
+## D123 — 2026-12-24 — A miss is the load generator's only when everything missed is its own
+Decision: the summary calls a step's miss the generator's, and no limit of the site, when each thing missed is one of: k6 dropped requests while at least 95% of the pages it sent were good; or the replayer sent less than 99% of its rate, or ran out of games, with lag p99 within 5 s. The miss rules and verdicts do not change.
+Alternative: call the site idle below some CPU figure.
+Why: a site waiting on Postgres can leave the CPUs quiet and still be what is slow; a new CPU threshold would have been chosen after a run had been seen.
+Tradeoff: a slow Kafka can hold the replayer back and be put down to the generator; the CPU figures are beside it.
+
+## D124 — 2026-12-25 — A token of no use is remembered in memory; a slow export is kept in parts
 Decision: when the stored token is refused (401, 403) or cannot be opened, the follower turns following off and remembers that sealed token in memory; while following is off and it is still the stored one, the session page asks to sign in again. LichessSinceURL asks oldest first (sort=dateAsc), and an export that runs out of time sends the games that arrived whole before the next one starts from there.
 Alternative: a database column for the reason; deleting the token row; opening the token in the page handler, which covers only the wrong-key case; cutting the catch-up into slices of 300 as imports do.
 Why: no schema change, and a new sign-in seals to different bytes, so the request ends by itself. Newest first, keeping a part would move the mark past older games for good.
