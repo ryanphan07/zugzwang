@@ -353,17 +353,23 @@ func TestDeleteSurvivesAFailedRevokeAndChecksOrigin(t *testing.T) {
 	}
 }
 
-// With a cohort curve in place the same stored cells are shown shrunk.
-func TestCohortCurveReplacesPersonalOnly(t *testing.T) {
+// A stored population curve changes nothing: profiles show the player's own
+// numbers, with no column saying what they are based on (D120).
+func TestProfileIgnoresCohortCurves(t *testing.T) {
 	w := newWorld(t, "")
 	w.get("/auth/login")
-	w.profile()
+	before := w.profile()
 	if _, err := w.db.Exec(context.Background(), `INSERT INTO cohort_curves SELECT speed_class, dimension, band, -0.042, 0 FROM profiles`); err != nil {
 		t.Fatal(err)
 	}
 	_, page := w.get("/profile")
-	if strings.Contains(page, "personal only") || strings.Count(page, ">\u22120.042<") != 14 {
-		t.Errorf("want all 14 cells at mu (tau2 = 0) and none personal:\n%s", page)
+	if page != before {
+		t.Errorf("a stored curve changed the page:\n%s", page)
+	}
+	for _, gone := range []string{"Based on", "personal only", "cohort"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the profile still says %q", gone)
+		}
 	}
 }
 

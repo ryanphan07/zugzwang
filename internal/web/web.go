@@ -364,11 +364,6 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	curves, err := s.Store.CohortCurves(r.Context())
-	if err != nil {
-		s.broken(w, "read profile", err)
-		return
-	}
 	status := s.Importer.Status(user)
 	view := profileView{Player: user, Active: status.Active(), Progress: progress(status)}
 	sites := []section{{Site: history.SiteLichess, Title: "Lichess", Account: user}}
@@ -382,7 +377,7 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sec.Error = status.Err[sec.Site]
-		sec.fill(cells, computed, curves)
+		sec.fill(cells, computed)
 		view.Sections = append(view.Sections, sec)
 	}
 	refresh := 0

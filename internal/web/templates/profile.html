@@ -13,9 +13,9 @@
 <h3>{{.Name}} <span class="quiet">{{.Games}} games</span></h3>
 {{range .Tables}}
 <div class="scroll"><table>
-<thead><tr><th scope="col">{{.Heading}}</th><th scope="col" class="num">Games</th><th scope="col" class="num">Against expected</th><th scope="col" class="num">95% interval</th><th scope="col">Based on</th></tr></thead>
+<thead><tr><th scope="col">{{.Heading}}</th><th scope="col" class="num">Games</th><th scope="col" class="num">Against expected</th><th scope="col" class="num">95% interval</th></tr></thead>
 <tbody>
-{{range .Rows}}<tr><th scope="row">{{.Label}}</th><td class="num">{{.Games}}</td><td class="num">{{.Value}}</td><td class="num">{{.Interval}}</td><td>{{if .Personal}}personal only{{else}}you and your cohort{{end}}</td></tr>
+{{range .Rows}}<tr><th scope="row">{{.Label}}</th><td class="num">{{.Games}}</td><td class="num">{{.Value}}</td><td class="num">{{.Interval}}</td></tr>
 {{end}}</tbody>
 </table></div>
 {{with .Note}}<p class="quiet">These numbers can hide a real drop, partly because your rating falls during a losing run, so the next games look better than they are. In our simulation of invented players, a real drop of {{.Drop}} points per 100 games showed as only {{.ShownDrop}} after three or more losses in a row, and players with no drop at all showed {{.ShownNoDrop}} points per 100 games above expected.</p>{{end}}
