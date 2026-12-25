@@ -85,3 +85,9 @@ No entry: nothing runs on AWS yet.
 - With S3h on main, `outcome="rejected"` no longer counts messages of players who left, so TrackerRejects does not fire for them.
 - Open: `gone` is not on the tracker's /metrics page (internal/stream/metrics.go) or its closing line (cmd/zugzwang/stream.go).
 - Open: TrackerRejects's first_look says to read the newest stream_rejects rows, which may be no_user rows of players who left.
+
+## Merge of origin/main (f795af6, which holds Z4-S2), 2026-12-24
+- #58's branch had nothing new (acfb499, already merged here).
+- Conflicts in cmd/zugzwang: load.go, main.go, serve.go, serve_test.go. `serve` keeps both flags, `-metrics-port` (monitoring) and `-pprof-port` (the load test), each on its own 127.0.0.1 listener. Both branches' tests are kept; the two bad-argument tests are now one, TestServeRefusesBadFlags, with every case of both.
+- `GOFLAGS=-p=2 make check` exit 0 (Go with `-race`; pytest 110 passed, 8 skipped). 307 `func Test` lines, TestMain left out (290 on origin/main). monitoring/check.sh and `terraform test` were not rerun: main changed neither monitoring/ nor infra/.
+- Open: the load test (docs/load-test.md) runs neither the four monitoring containers nor the site's `-metrics-port`, so its results leave out what monitoring costs on the live host's CPUs and memory.
