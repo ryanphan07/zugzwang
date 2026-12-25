@@ -49,7 +49,7 @@ Gate: a finished Lichess game shows on the session page; from-scratch rebuild pa
 Dropped 2026-12-24, for good: population curves on profiles, the run on real data of the job for the spread between players (D98), and the Chess.com delay test. The spread job, `cmd/chessdelay` and their tests stay in the repository, not used.
 
 ### Z4 — Load, launch and write-up (about 3 sessions; 30 min)
-1. Replay a real month through Kafka at rising speeds until lag grows; k6 against targets set in advance; one pprof fix.
+1. Replay ~~a real month~~ invented games (D118) through Kafka at rising speeds until lag grows; k6 against targets set in advance; one pprof fix.
 2. Launch: findings page live; drafts for Lichess's community blog, a Chess.com blog post, r/chess and r/dataisbeautiful (checked against self-promotion rules).
 3. Wrap-up: README, demo recording, METRICS exported, teardown before credits run low, experience-bank block.
 

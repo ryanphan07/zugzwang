@@ -105,6 +105,28 @@ Prices read 2026-12-24 from AWS's public price list files for us-east-2: https:/
 
 Data out to the internet is not in the total: that price was not read this session.
 
+## Public address (infra/main live_public.tf), not created while live_host_enabled is false
+Prices read 2026-12-24 from AWS's public price list files: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudFront/current/index.csv (published 2026-12-18T17:53:04Z) and https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSDataTransfer/current/us-east-2/index.csv (published 2026-12-16T20:12:15Z). The price lists have no row for VPC origins or public certificates; those two come from AWS's pages named in the table.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| CloudFront requests (Global-Requests-Tier1, then US-Requests-Tier2-HTTPS) | main | first 10,000,000 a month free; then $0.0100 per 10,000 HTTPS requests in the US, $0.0120 in Europe | $0 inside the free amount |
+| CloudFront data out to visitors (Global-DataTransfer-Out-Bytes, then US- and EU-DataTransfer-Out-Bytes) | main | first 1,024 GB a month free; then $0.085 per GB | $0 inside the free amount |
+| Data between the host and CloudFront (USE2-CloudFront-Out-Bytes, USE2-CloudFront-In-Bytes) | main | $0.00 per GB | $0 |
+| VPC origin | main | no additional cost (https://aws.amazon.com/blogs/aws/introducing-amazon-cloudfront-vpc-origins-enhanced-security-and-streamlined-operations-for-your-applications/) | $0 |
+| Public certificate in us-east-1, only with live_domain | main | no additional charge (https://aws.amazon.com/certificate-manager/pricing/) | $0 |
+| Origin request policy, security group rules | main | free (no price list checked) | $0 |
+| Total | | | $0 a month inside the free amounts. A domain is bought elsewhere and is not in this table |
+
+## Daily backup (infra/main live_backup.tf), not created while live_host_enabled is false
+S3 prices are the ones already in docs/budget.md (read 2026-12-01, not re-read for Ohio). Scheduler's free amount read 2026-12-24 from https://aws.amazon.com/eventbridge/pricing/. The dump size is an assumption; nothing has been measured with real data.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| S3 bucket zz-backup-*, at most 8 dumps at a time (7 days, plus the time until S3 removes one) | main | $0.023 per GB-month | at an assumed 1 GB a dump: 8 x $0.023 = $0.19 a month; $0.00 while small |
+| S3 PUTs, 2 a day | main | $0.005 per 1,000 | under $0.01 a month |
+| EventBridge Scheduler schedule zz-live-backup, one start a day | main | first 14,000,000 invocations a month free | $0 |
+| Task zz-live-backup on the live host; IAM roles; logs in /zz/live | main | the host's own price; IAM free; logs inside the /zz/live row | $0 |
+| Download of one dump for a restore | main | inside AWS's 100 GB a month free (not re-read) | $0 |
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |
