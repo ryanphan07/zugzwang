@@ -30,6 +30,8 @@ th, td { padding: .4rem 1rem .4rem 0; border-bottom: 1px solid var(--line); text
 th:last-child, td:last-child { padding-right: 0; }
 thead th { color: var(--soft); font-size: .8125rem; }
 td.num { white-space: nowrap; }
+.chart { margin: 1.5rem 0; }
+.chart svg { display: block; max-width: 100%; height: auto; }
 code { font-size: .875em; overflow-wrap: anywhere; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 34rem) { .signin { display: flex; } table { font-size: .8125rem; } th, td { padding-right: .6rem; } td.num:nth-child(4) { white-space: normal; } }
