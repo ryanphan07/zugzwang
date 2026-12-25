@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -300,6 +301,7 @@ func (t *Tracker) apply(ctx context.Context, p *partition, records []*kgo.Record
 		touched map[store.PlayerSite]*player
 		gone    []store.PlayerSite // players whose user row does not exist
 		next    int64
+		rejects []store.Reject
 	)
 	err := t.opts.Store.ApplyStream(ctx, t.opts.Topic, p.id, func(tx store.StreamTx, stored int64) (*store.StreamBatch, error) {
 		if stored < p.next {
@@ -317,7 +319,11 @@ func (t *Tracker) apply(ctx context.Context, p *partition, records []*kgo.Record
 		b := &store.StreamBatch{Next: next, States: map[store.PlayerSite]json.RawMessage{}}
 		reject := func(offset int64, reason string) {
 			b.Rejects = append(b.Rejects, store.Reject{Offset: offset, Reason: reason})
-			n.Rejected++
+			if reason == rejectNoUser {
+				n.Gone++
+			} else {
+				n.Rejected++
+			}
 		}
 
 		type item struct {
@@ -411,6 +417,7 @@ func (t *Tracker) apply(ctx context.Context, p *partition, records []*kgo.Record
 				return nil, fmt.Errorf("write player state: %w", err)
 			}
 		}
+		rejects = b.Rejects
 		return b, nil
 	})
 	if err != nil {
@@ -429,5 +436,33 @@ func (t *Tracker) apply(ctx context.Context, p *partition, records []*kgo.Record
 	t.mu.Lock()
 	t.counts.add(n)
 	t.mu.Unlock()
+	// After the commit: a batch that rolls back is read again.
+	if level, attrs, ok := rejectSummary(p.id, rejects); ok {
+		slog.LogAttrs(ctx, level, "messages not scored", attrs...)
+	}
 	return nil
+}
+
+// rejectSummary is the one log line for a batch's rejects, or false if it had
+// none: Warn if any message is broken, Info if their users are all gone. It is
+// built from offsets and fixed reasons only, never from a message.
+func rejectSummary(partition int32, rejects []store.Reject) (slog.Level, []slog.Attr, bool) {
+	if len(rejects) == 0 {
+		return 0, nil, false
+	}
+	level := slog.LevelInfo
+	first, last := rejects[0].Offset, rejects[0].Offset // not in offset order
+	count := map[string]int{}
+	for _, r := range rejects {
+		first, last = min(first, r.Offset), max(last, r.Offset)
+		count[r.Reason]++
+		if r.Reason != rejectNoUser {
+			level = slog.LevelWarn
+		}
+	}
+	attrs := []slog.Attr{slog.Int("partition", int(partition)), slog.Int64("first_offset", first), slog.Int64("last_offset", last)}
+	for _, reason := range slices.Sorted(maps.Keys(count)) {
+		attrs = append(attrs, slog.Int(reason, count[reason]))
+	}
+	return level, attrs, true
 }

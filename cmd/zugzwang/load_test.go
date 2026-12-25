@@ -72,7 +72,7 @@ func TestReplayKeepsOrderAndCommitsOnce(t *testing.T) {
 		t.Errorf("players %d, produced %+v, tracker %d", rep.Players, rep.Produced, rep.Tracker.Events)
 	}
 	n := rep.Tracker.Counts
-	if n.Scored+n.Excluded != games || n.Excluded == 0 || n.Duplicate+n.Late+n.Unpaired+n.Rejected != 0 {
+	if n.Scored+n.Excluded != games || n.Excluded == 0 || n.Duplicate+n.Late+n.Unpaired+n.Rejected+n.Gone != 0 {
 		t.Errorf("counts %+v", n)
 	}
 	lag := rep.Tracker.LagSeconds

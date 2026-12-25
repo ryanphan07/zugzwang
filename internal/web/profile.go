@@ -28,17 +28,20 @@ type section struct {
 }
 
 type speedView struct {
-	Name         string
-	Games        int
-	Overlap      int  // left out of the gap table
-	PersonalOnly bool // at least one cell has no cohort curve
-	Tables       []tableView
+	Name    string
+	Games   int
+	Overlap int // left out of the gap table
+	Tables  []tableView
 }
 
 type tableView struct {
 	Heading string
 	Rows    []rowView
+	Note    *simNote // under the losing-run table of a speed with games
 }
+
+// simNote is how far the losing-run numbers were off in the simulation.
+type simNote struct{ Drop, ShownDrop, ShownNoDrop string }
 
 type rowView struct {
 	Label    string
@@ -85,11 +88,13 @@ func (s *section) fill(cells []tilt.Cell, computed time.Time, curves map[store.C
 				if e.Known {
 					row.Value, row.Interval = signed(e.Value), signed(e.Low)+" to "+signed(e.High)
 				}
-				v.PersonalOnly = v.PersonalOnly || row.Personal
 				if dimension == tilt.ByStreak {
 					v.Games += c.Games
 				}
 				t.Rows = append(t.Rows, row)
+			}
+			if dimension == tilt.ByStreak && v.Games > 0 {
+				t.Note = &simNote{tilt.SimDrop, tilt.SimShownDrop, tilt.SimShownNoDrop}
 			}
 			v.Tables = append(v.Tables, t)
 		}

@@ -30,3 +30,7 @@ Nothing measured on the host.
 
 ## For docs/resume_log.md
 No entry: tooling and docs; nothing runs on AWS yet.
+
+## Merge of #59 and main (2026-12-24)
+- Merged origin/z3-s03m-monitoring (f449dec), which already holds main. One conflict, the Makefile's .PHONY line: both sides kept.
+- On the merged tree: `GOFLAGS=-p=2 make check` exit 0 (pytest 110 passed, 8 skipped); `make live-rebuild-check` exit 0 (certificate, redirect and strict-transport-security lines skipped on localhost).
