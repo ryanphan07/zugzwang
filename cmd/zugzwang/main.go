@@ -44,6 +44,7 @@ const usage = `usage:
   zugzwang replay-games -in DIR -user LICHESS_ID [-site lichess|chesscom] [-topic name]     (a signed-in player's games into Kafka)
   zugzwang backup-upload     (the dump in ZZ_BACKUP_DIR into ZZ_BACKUP_BUCKET; the live host's backup task)
   zugzwang restore-check -saved FILE     (compares every table with the values saved beside a dump; scripts/restore.sh)
+  zugzwang play-check [-serve-log f -tracker-log f -serve-pid n -tracker-pid n -out f] [-mask f]     (watches real games go through; run by make play-check)
   zugzwang loadgen -out DIR [-players n] [-games n] [-seed s]     (synthetic players' games as Parquet)
   zugzwang replay -in DIR [-rate events/s] [-duration d] [-out DIR] [-metrics-port p] [-batch n] [-topic name]     (loadgen's games through Kafka into a tracker, measured)
   zugzwang lambda    (the zz-engine function's entry point; Lambda starts it)`
@@ -90,6 +91,8 @@ func run(ctx context.Context, args []string) error {
 		return runServe(ctx)
 	case "tracker":
 		return runTracker(ctx, args[1:])
+	case "play-check":
+		return runPlayCheck(ctx, args[1:])
 	case "replay-games":
 		return runReplayGames(ctx, args[1:])
 	case "loadgen":

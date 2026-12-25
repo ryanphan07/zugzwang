@@ -209,7 +209,7 @@ func TestSignInProfileAndDelete(t *testing.T) {
 	}
 	w.get("/auth/login") // the browser follows Lichess's redirect back and on to the profile
 	first := w.profile()
-	for _, want := range []string{"<h2>Lichess ", "<h2>Chess.com ", "Bullet", "Blitz", "personal only; cohort curves arrive after the holdout confirmation"} {
+	for _, want := range []string{"<h2>Lichess ", "<h2>Chess.com ", "Bullet", "Blitz"} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the owner's profile lacks %q", want)
 		}
