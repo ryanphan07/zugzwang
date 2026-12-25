@@ -66,6 +66,19 @@ def by_name(results):
     return {r.name: r for rs in results.values() for r in rs}
 
 
+def test_deviations_subtracts_player_baseline(spark):
+    def game(player, residual, in_baseline):
+        return (player, "blitz", 1500, residual, in_baseline, False, False, None, [])
+
+    rows = []
+    for player, level in (("above", 0.10), ("below", -0.10)):
+        rows += [game(player, level, True)] * est.MIN_BASELINE_GAMES
+        rows.append(game(player, 0.25, False))
+    dev = est.deviations(spark.createDataFrame(rows, SCHEMA)).filter(~F.col("in_baseline"))
+    got = {r["player_key"]: r["dev"] for r in dev.collect()}
+    assert got == pytest.approx({"above": 0.15, "below": 0.35})
+
+
 def test_planted_effect_is_recovered(spark):
     res = by_name(est.estimate(population(spark, 1, h1=PLANTED, time_trouble=PLANTED)))
     h1, h2 = res["h1"], res["h2"]
