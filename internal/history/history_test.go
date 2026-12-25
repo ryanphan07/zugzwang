@@ -493,7 +493,7 @@ func TestLichessRows(t *testing.T) {
 	}
 	since := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
 	got := LichessSinceURL("https://lichess.test", "someone", since)
-	want := "https://lichess.test/api/games/user/someone?clocks=true&opening=true&rated=true&ongoing=false&since=1790942400000"
+	want := "https://lichess.test/api/games/user/someone?clocks=true&opening=true&rated=true&ongoing=false&sort=dateAsc&since=1790942400000"
 	if got != want {
 		t.Errorf("LichessSinceURL = %s", got)
 	}

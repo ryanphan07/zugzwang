@@ -29,6 +29,8 @@ var files embed.FS
 const (
 	signInWait = 45 * time.Second // all of sign-in's Lichess calls; an import may hold the request slot
 	revokeWait = 30 * time.Second
+	// deleteWait is for all of an account deletion: the revoke and the database.
+	deleteWait = revokeWait + 10*time.Second
 
 	healthWait = 2 * time.Second // under pageWait, so /healthz itself says what is wrong
 
@@ -49,6 +51,10 @@ type Options struct {
 	OwnerChessCom string
 	// FollowState is how a followed player stands; nil means the page says nothing.
 	FollowState func(user string) follow.State
+	// TokenRefused reports that following was turned off because this stored token
+	// is of no use; nil means the page never asks for a new sign-in.
+	TokenRefused func(user string, sealed []byte) bool
+	deleteWait   time.Duration // 0 means the constant; tests shorten it
 	// BehindCloudFront says that only CloudFront can reach this server, so its
 	// request headers can be believed.
 	BehindCloudFront bool
@@ -67,6 +73,9 @@ type site struct {
 func New(o Options) (http.Handler, error) {
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if o.deleteWait == 0 {
+		o.deleteWait = deleteWait
 	}
 	s := &site{Options: o, pages: map[string]*template.Template{}}
 	for _, name := range []string{"home", "profile", "session", "about", "findings", "message"} {
@@ -309,7 +318,8 @@ func (s *site) reimport(w http.ResponseWriter, r *http.Request) {
 
 // deleteAccount is "Sign out and delete my data": stop the import, revoke the
 // token, delete every row, drop the cookie. The rows go even if Lichess does not
-// answer; the page then says the token is still listed there.
+// answer; the page then says the token is still listed there. If the rows cannot
+// be deleted in time, the sign-in stays, so that a second press can finish.
 func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	// SameSite=Lax already keeps other sites' posts signed out. This also stops
 	// another port on the same host, which counts as the same site.
@@ -318,7 +328,10 @@ func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Importer.Cancel(user) // also frees the request slot the revoke needs
-	ctx := context.WithoutCancel(r.Context())
+	// A browser that goes away does not stop a deletion, but a stalled database
+	// must not hold the request for ever.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), s.deleteWait)
+	defer cancel()
 	revoked := false
 	if sealed, err := s.Store.Token(ctx, user); err == nil {
 		if token, err := s.Sealer.Open(sealed, user); err == nil {
@@ -326,7 +339,9 @@ func (s *site) deleteAccount(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := s.Store.DeleteUser(ctx, user); err != nil {
-		s.broken(w, "delete user", err)
+		slog.Error("delete user", "error", err)
+		s.message(w, http.StatusInternalServerError, "Not everything was deleted",
+			"Zugzwang could not delete all of your data just now. Please wait a minute, then open your profile and press \"Sign out and delete my data\" again.")
 		return
 	}
 	s.Cookies.EndSession(w)

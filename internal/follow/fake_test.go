@@ -57,6 +57,7 @@ type lichess struct {
 	opened  map[string]int         // streams ever opened, per user
 	calls   []string               // every request: path, then ? and the query
 	refuse  map[string]int         // path to the number of 429s still to send
+	pace    time.Duration          // wait before each game of a user's export
 }
 
 func newLichess(t *testing.T) *lichess {
@@ -73,6 +74,7 @@ func (l *lichess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// The games as they are when the request is logged: a test that has seen the
 	// request in calls can add a game and know this export does not hold it.
 	games := slices.Clone(l.games)
+	pace := l.pace
 	refused := l.refuse[r.URL.Path] > 0
 	if refused {
 		l.refuse[r.URL.Path]--
@@ -106,9 +108,18 @@ func (l *lichess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			l.t.Errorf("export without since: %q", r.URL.RawQuery)
 		}
 		user := strings.TrimPrefix(r.URL.Path, "/api/games/user/")
-		for _, g := range slices.Backward(games) { // newest first, as Lichess does
+		if q.Get("sort") != "dateAsc" {
+			slices.Reverse(games) // newest first, Lichess's default; tests add games oldest first
+		}
+		for _, g := range games {
 			if (g.white == user || g.black == user) && g.result != "*" && g.at.UnixMilli() >= since {
+				select {
+				case <-time.After(pace):
+				case <-r.Context().Done():
+					return
+				}
 				io.WriteString(w, g.pgn())
+				w.(http.Flusher).Flush()
 			}
 		}
 	default:

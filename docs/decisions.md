@@ -694,3 +694,9 @@ Decision: table signup_days(day, players). SignIn adds 1 to today's UTC row in t
 Alternative: count the users table; keep a salted hash of each Lichess name; a public counter on a page.
 Why: deletion removes the users row, so counting it would shrink. A salted hash of a name is still personal data. Nobody has decided on a public counter. The count cannot be rebuilt later, so it starts before the first real sign-in.
 Tradeoff: repeat sign-ups after deletion are counted again. Every new player's sign-in updates the same row, so they commit one after another. A day with a count of 1 says that one person first signed in that day, though not who.
+
+## D109 — 2026-12-25 — A token of no use is remembered in memory; a slow export is kept in parts
+Decision: when the stored token is refused (401, 403) or cannot be opened, the follower turns following off and remembers that sealed token in memory; while following is off and it is still the stored one, the session page asks to sign in again. LichessSinceURL asks oldest first (sort=dateAsc), and an export that runs out of time sends the games that arrived whole before the next one starts from there.
+Alternative: a database column for the reason; deleting the token row; opening the token in the page handler, which covers only the wrong-key case; cutting the catch-up into slices of 300 as imports do.
+Why: no schema change, and a new sign-in seals to different bytes, so the request ends by itself. Newest first, keeping a part would move the mark past older games for good.
+Tradeoff: after a restart the page shows only that following is off until it is turned on again and fails again. A long catch-up still holds the site's one request slot for up to 10 minutes per part.

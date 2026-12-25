@@ -6,6 +6,7 @@
 package follow
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"maps"
@@ -32,6 +33,7 @@ const (
 	defaultIdle       = 30 * time.Second
 	defaultMinBackoff = time.Second
 	defaultMaxBackoff = time.Minute
+	defaultFetch      = 10 * time.Minute
 	stableAfter       = time.Minute // a connection this long starts the backoff over
 )
 
@@ -46,13 +48,14 @@ type Options struct {
 	Max      int    // most players followed; 0 means MaxPlayers
 	BaseURL  string // empty means Lichess; tests point it at httptest
 
-	Poll        time.Duration // how often the followed players are read again
-	IdleTimeout time.Duration // silence after which a stream is dead
-	MinBackoff  time.Duration
-	MaxBackoff  time.Duration
-	Sleep       func(context.Context, time.Duration) error // the wait before a reconnect
-	Now         func() time.Time
-	Logger      *slog.Logger
+	Poll         time.Duration // how often the followed players are read again
+	IdleTimeout  time.Duration // silence after which a stream is dead
+	FetchTimeout time.Duration // one export, the wait for the slot included
+	MinBackoff   time.Duration
+	MaxBackoff   time.Duration
+	Sleep        func(context.Context, time.Duration) error // the wait before a reconnect
+	Now          func() time.Time
+	Logger       *slog.Logger
 }
 
 // State is how a player who wants following stands right now.
@@ -70,6 +73,23 @@ type Follower struct {
 
 	mu     sync.Mutex
 	states map[string]State // Connected and Full only, so users who left take no room
+	// refused holds the sealed token that following was last turned off for. It is
+	// lost on a restart; turning following on again then finds it out again.
+	refused map[string][]byte
+}
+
+// Refused reports whether following was turned off because this sealed token is
+// of no use. A new sign-in stores another one.
+func (f *Follower) Refused(user string, sealed []byte) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return bytes.Equal(f.refused[user], sealed) && len(sealed) > 0
+}
+
+func (f *Follower) setRefused(user string, sealed []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.refused[user] = sealed
 }
 
 // State reports a user's state; one the Follower does not know is Connecting.
@@ -127,6 +147,9 @@ func New(opts Options) *Follower {
 	if opts.IdleTimeout == 0 {
 		opts.IdleTimeout = defaultIdle
 	}
+	if opts.FetchTimeout == 0 {
+		opts.FetchTimeout = defaultFetch
+	}
 	if opts.MinBackoff == 0 {
 		opts.MinBackoff = defaultMinBackoff
 	}
@@ -142,7 +165,7 @@ func New(opts Options) *Follower {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Follower{opts: opts, states: map[string]State{}}
+	return &Follower{opts: opts, states: map[string]State{}, refused: map[string][]byte{}}
 }
 
 type running struct {

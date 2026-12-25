@@ -35,6 +35,12 @@ func (s *siteFollower) State(user string) follow.State {
 	return follow.Connecting
 }
 
+// Refused is follow.Follower.Refused; false until the follower runs.
+func (s *siteFollower) Refused(user string, sealed []byte) bool {
+	f := s.current.Load()
+	return f != nil && f.Refused(user, sealed)
+}
+
 // Open is the number of Lichess event streams open right now.
 func (s *siteFollower) Open() int {
 	if f := s.current.Load(); f != nil {

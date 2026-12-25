@@ -99,6 +99,7 @@ A program reads its secrets when it starts. After any change below:
 for s in zz-live-site zz-live-tracker; do aws ecs update-service --cluster zz --service $s --force-new-deployment >/dev/null; done
 ```
 - **Token key** (everyone has to sign in again): `openssl rand -base64 32 | tr -d '\n' | aws ssm put-parameter --name /zz/ZZ_TOKEN_KEY --type SecureString --overwrite --value file:///dev/stdin`
+  After a rebuild with a new token key, stored tokens cannot be opened: following turns off for each followed player, their session page asks them to sign in again, and "delete my data" tells them to remove Zugzwang's access on lichess.org themselves.
 - **Database password.** Postgres keeps its own copy, so change both. With the port forward of restore step 3 running:
 ```
 export PGPASSWORD=$(aws ssm get-parameter --name /zz/ZZ_POSTGRES_PASSWORD --with-decryption --query Parameter.Value --output text)

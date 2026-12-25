@@ -181,3 +181,9 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go, PostgreSQL upsert in the sign-in transaction, SQL migration with a one-time fill, repeatable-read snapshot, tests on real Postgres including 20 concurrent sign-ins.
 **Measured:** none.
 **Unverified:** local and CI only, with synthetic players.
+
+## 2026-12-25 — z3-s03q-stuck-players
+**Built:** A followed player whose token cannot be used is asked to sign in again, account deletion has a deadline, and a missed-games export that times out keeps what arrived.
+**How:** Go context deadlines, AES-GCM open failure handling, ascending Lichess export with a follow mark, tests with a paced fake Lichess and locked Postgres tables.
+**Measured:** none.
+**Unverified:** fake Lichess and local Postgres and Kafka only.

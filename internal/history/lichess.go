@@ -49,9 +49,10 @@ func LichessGameURL(base, id string) string {
 }
 
 // LichessSinceURL exports a user's finished rated games created at or after
-// since, never one still in progress (D10).
+// since, oldest first, never one still in progress (D10). Oldest first, so that a
+// part of the export can be kept and the rest asked for from where it ends.
 func LichessSinceURL(base, user string, since time.Time) string {
-	return fmt.Sprintf("%s&ongoing=false&since=%d", lichessUserURL(base, user), since.UnixMilli())
+	return fmt.Sprintf("%s&ongoing=false&sort=dateAsc&since=%d", lichessUserURL(base, user), since.UnixMilli())
 }
 
 func lichessUserURL(base, user string) string {

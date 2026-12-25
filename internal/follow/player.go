@@ -19,10 +19,9 @@ import (
 )
 
 const (
-	eventBuffer = 64               // finished games waiting while missed ones are exported
-	maxGameSize = 1 << 20          // one exported game
-	remembered  = 256              // games sent, so an event for one is not fetched again
-	fetchTime   = 10 * time.Minute // one export, the wait for the slot included
+	eventBuffer = 64      // finished games waiting while missed ones are exported
+	maxGameSize = 1 << 20 // one exported game
+	remembered  = 256     // games sent, so an event for one is not fetched again
 	accept      = "application/x-chess-pgn"
 )
 
@@ -81,8 +80,12 @@ func (p *player) connect(ctx context.Context) error {
 		return err
 	}
 	token, err := p.f.opts.Sealer.Open(sealed, p.user)
-	if err != nil {
-		return err
+	if err != nil { // another ZZ_TOKEN_KEY, or changed data: retrying cannot help
+		if err := p.refuse(ctx, sealed); err != nil {
+			return err
+		}
+		p.log.Warn("stored token cannot be opened, following turned off")
+		return errStop
 	}
 	since, err := db.FollowMark(ctx, p.user, history.SiteLichess, p.f.opts.Now())
 	if err != nil {
@@ -104,12 +107,8 @@ func (p *player) connect(ctx context.Context) error {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden: // revoked, or without the scope: retrying cannot help
-		stopped, err := db.StopFollowing(ctx, p.user, sealed)
-		if err != nil {
-			return err
-		}
-		if !stopped {
-			return errors.New("open event stream: the token was replaced")
+		if err := p.refuse(ctx, sealed); err != nil {
+			return fmt.Errorf("open event stream: %w", err)
 		}
 		p.log.Warn("token refused, following turned off", "status", resp.StatusCode)
 		return errStop
@@ -151,11 +150,34 @@ func (p *player) stillFollowing(ctx context.Context) error {
 	return err
 }
 
+// refuse turns following off because the stored token is of no use, and records
+// it so the page can ask for a new sign-in. An error means try again: the
+// database failed, or the player has signed in again meanwhile.
+func (p *player) refuse(ctx context.Context, sealed []byte) error {
+	// Recorded first: a page that sees following off must also see the reason.
+	p.f.setRefused(p.user, sealed)
+	stopped, err := p.f.opts.Store.StopFollowing(ctx, p.user, sealed)
+	if err != nil {
+		return err
+	}
+	if !stopped {
+		return errors.New("the token was replaced")
+	}
+	return nil
+}
+
 // closeGap sends the finished games since the mark. The last one sent comes back
-// too; the tracker ignores a game it has.
+// too; the tracker ignores a game it has. An export that runs out of time still
+// sends the games that arrived whole, which are the oldest ones, and returns the
+// error, so the next connection goes on from there.
 func (p *player) closeGap(ctx context.Context, since time.Time) error {
 	rows, _, err := p.fetch(ctx, history.LichessSinceURL(p.f.opts.BaseURL, p.user, since), 0)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			if serr := p.send(ctx, rows); serr != nil {
+				return serr
+			}
+		}
 		return fmt.Errorf("export missed games: %w", err)
 	}
 	return p.send(ctx, rows)
@@ -184,7 +206,7 @@ func (p *player) game(ctx context.Context, id string) error {
 // fetch reads an export into rows and closes it, which frees the request slot
 // before anything is sent. A limit of 0 means none.
 func (p *player) fetch(ctx context.Context, url string, limit int64) ([]features.Row, parse.Stats, error) {
-	ctx, cancel := context.WithTimeout(ctx, fetchTime)
+	ctx, cancel := context.WithTimeout(ctx, p.f.opts.FetchTimeout)
 	defer cancel()
 	resp, err := p.f.opts.Client.GetAccept(ctx, url, accept)
 	if err != nil {
