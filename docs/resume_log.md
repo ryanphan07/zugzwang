@@ -145,3 +145,39 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go modules, Docker, GitHub Actions, govulncheck; a fix to the tracker supervisor's error classification for a pgx behavior change.
 **Measured:** METRICS.md rows of 2026-12-23, reachable Go vulnerabilities before and after.
 **Unverified:** the scheduled run and the AWS images on the new Go.
+
+## 2026-12-23 — z3-s02h-profile-bias
+**Built:** A repeatable simulation that shows how far the profile page's losing-streak numbers, and two alternatives, are from a known truth.
+**How:** Go, synthetic players with seeded PCG generators, a bounded worker pool, the site's own `tilt.Build` and `tilt.Cells`, standard errors across players.
+**Measured:** METRICS.md rows dated 2026-12-23 named "Simulation, not data: profile bias: ...".
+**Unverified:** The model's constants are assumptions, not fitted to players. Ryan has not chosen what the page shows.
+
+## 2026-12-24 — z3-s03a-serve-follows
+**Built:** One server process signs players in, imports their history and follows their live Lichess games through one shared request slot, shows each player whether they are being followed, and answers a health check.
+**How:** Go (goroutines with owned shutdown, atomic pointer, mutex-guarded state), Kafka (franz-go), PostgreSQL (pgx), server-rendered templates; tests that run the real binary against a fake Lichess and a stalling TCP proxy in front of Postgres.
+**Measured:** none.
+**Unverified:** not yet run against Lichess.
+
+## 2026-12-24 — z3-s03c-import-resume
+**Built:** Waiting and running history imports continue by themselves after the site restarts; run end to end against fake sites and a real Postgres.
+**How:** Go, a PostgreSQL job table with cascading delete and an attempt counter against crash loops, context-based shutdown handling, race detector.
+**Measured:** none.
+**Unverified:** no restart during a real import from Lichess or Chess.com.
+
+## 2026-12-24 — z3-s03d-tracker-alarms
+**Built:** The tracker's metrics use fixed memory without a report and say how old the consumer lag is; four tracker alarms are unit-tested in CI.
+**How:** Go, Prometheus text format and alerting rules, promtool rule tests in a digest-pinned Docker image, GitHub Actions.
+**Measured:** none.
+**Unverified:** no Prometheus server has run; alarms are not sent anywhere.
+
+## 2026-12-24 — z3-s03e-first-page
+**Built:** a first page that explains the site, shows an example and names the permission asked for; links from the home and profile pages to the session page.
+**How:** Go html/template, CSS without scripts, web tests against a fake Lichess and real Postgres.
+**Measured:** none.
+**Unverified:** a real phone; Lichess's real consent screen.
+
+## 2026-12-24 — z3-s03g-signup-count
+**Built:** One command prints first sign-ins per day and in total, and the count stays when a player deletes their data.
+**How:** Go, PostgreSQL upsert in the sign-in transaction, SQL migration with a one-time fill, repeatable-read snapshot, tests on real Postgres including 20 concurrent sign-ins.
+**Measured:** none.
+**Unverified:** local and CI only, with synthetic players.

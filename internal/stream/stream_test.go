@@ -1,15 +1,19 @@
 package stream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"log/slog"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -394,6 +398,129 @@ func TestRepeatsRejectsAndDeletedUsers(t *testing.T) {
 	consumed(t, db, topic, 145+10)
 	stop()
 	checkPoints(t, points(t, conn), "bob", "lichess", again)
+	if n := tr.Counts(); n.Rejected != 3 || n.Gone != 2 {
+		t.Errorf("counts %+v, want 3 rejected and 2 gone", n)
+	}
+}
+
+// A player who deletes their data while more of their games are on the way is
+// gone, not a fault: nothing counts as rejected, and the others are scored.
+func TestDeletedPlayerIsGoneNotRejected(t *testing.T) {
+	t.Parallel()
+	brokers, _, topic := streamtest.Topic(t)
+	db, conn := storetest.New(t)
+	addUsers(t, conn, "ann", "bob")
+	p := producer(t, brokers, topic)
+	ann := streamtest.Games(rand.New(rand.NewPCG(13, 14)), "ann", 20)
+	bob := streamtest.Games(rand.New(rand.NewPCG(15, 16)), "bob", 20)
+	send(t, p, "ann", "lichess", ann[:20])
+	send(t, p, "bob", "lichess", bob[:20])
+	tr, stop := run(t, Options{Brokers: brokers, Topic: topic, Store: db})
+	consumed(t, db, topic, 40)
+	if got := len(points(t, conn)); got != 20 {
+		t.Fatalf("game_points has %d rows before the deletion, want 20", got)
+	}
+
+	if err := db.DeleteUser(ctx, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	send(t, p, "bob", "lichess", bob[20:])
+	send(t, p, "ann", "lichess", ann[20:])
+	consumed(t, db, topic, 80)
+	stop()
+	if n := tr.Counts(); n.Rejected != 0 || n.Gone != 20 {
+		t.Errorf("counts %+v, want 0 rejected and 20 gone", n)
+	}
+	got := points(t, conn)
+	if len(got) != 20 {
+		t.Errorf("game_points has %d rows, want ann's 20 and none of bob's", len(got))
+	}
+	checkPoints(t, got, "ann", "lichess", ann)
+}
+
+// The same records again are neither counted nor logged a second time. It is not
+// parallel, because it takes over the default logger: Go runs it while the
+// parallel tests of this package wait.
+func TestRedeliveredRejectsAreNotCountedAgain(t *testing.T) {
+	db, _ := storetest.New(t)
+	const secret = "recognisable-private-text"
+	gone, err := json.Marshal(message{version, "nobody", "lichess", &streamtest.Games(rand.New(rand.NewPCG(1, 2)), "nobody", 1)[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := []*kgo.Record{
+		{Key: recordKey("nobody", "lichess"), Value: []byte(secret), Offset: 0},
+		{Key: recordKey("nobody", "lichess"), Value: gone, Offset: 1},
+	}
+
+	var logged bytes.Buffer
+	old, out, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { // SetDefault also redirects package log, and does not undo that
+		slog.SetDefault(old)
+		log.SetOutput(out)
+		log.SetFlags(flags)
+	})
+
+	tr := NewTracker(Options{Topic: "t", Store: db, PlayerKey: ownKey})
+	first := &partition{next: -1, players: map[store.PlayerSite]player{}}
+	restarted := &partition{next: -1, players: map[store.PlayerSite]player{}}
+	for _, p := range []*partition{first, first, restarted} {
+		if err := tr.apply(ctx, p, records); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := tr.Counts(); n.Rejected != 1 || n.Gone != 1 {
+		t.Errorf("counts %+v, want 1 rejected and 1 gone", n)
+	}
+	text := logged.String()
+	want := `level=WARN msg="messages not scored" partition=0 first_offset=0 last_offset=1 no_user=1 undecodable=1`
+	if strings.Count(text, "\n") != 1 || !strings.Contains(text, want) {
+		t.Errorf("logged %q, want one line with %q", text, want)
+	}
+	if strings.Contains(text, secret) || strings.Contains(text, "nobody") {
+		t.Errorf("the log has the message or the user: %q", text)
+	}
+}
+
+func TestRejectSummary(t *testing.T) {
+	t.Parallel()
+	at := func(offset int64, reason string) store.Reject { return store.Reject{Offset: offset, Reason: reason} }
+	for _, tc := range []struct {
+		name    string
+		rejects []store.Reject
+		level   slog.Level
+		want    string // the attributes; empty means no line
+	}{
+		{"none", nil, 0, ""},
+		{"only no_user", []store.Reject{at(4, rejectNoUser), at(9, rejectNoUser)}, slog.LevelInfo,
+			"[partition=3 first_offset=4 last_offset=9 no_user=2]"},
+		{"only broken", []store.Reject{at(7, rejectInvalid)}, slog.LevelWarn,
+			"[partition=3 first_offset=7 last_offset=7 invalid_message=1]"},
+		// The tracker finds no_user last, so the offsets come out of order.
+		{"mixed", []store.Reject{
+			at(5, rejectUndecodable), at(6, rejectVersion), at(8, rejectPlayer), at(9, rejectUndecodable),
+			at(2, rejectNoUser), at(11, rejectNoUser), at(3, rejectNoUser),
+		}, slog.LevelWarn, "[partition=3 first_offset=2 last_offset=11 no_user=3 undecodable=2 unknown_player=1 unknown_version=1]"},
+	} {
+		level, attrs, ok := rejectSummary(3, tc.rejects)
+		if ok != (tc.want != "") || ok && (level != tc.level || fmt.Sprint(attrs) != tc.want) {
+			t.Errorf("%s: %v %v %v, want %v %s", tc.name, level, attrs, ok, tc.level, tc.want)
+		}
+	}
+}
+
+// Nothing of a broken message, its key included, reaches the summary.
+func TestRejectSummaryLeavesOutTheMessage(t *testing.T) {
+	t.Parallel()
+	const secret = "recognisable-private-text"
+	for _, value := range []string{secret, `{"v":9,"note":"` + secret + `"}`, `{"v":1,"user_id":"` + secret + `"}`} {
+		_, reason := decode(&kgo.Record{Key: []byte(secret), Value: []byte(value)})
+		_, attrs, ok := rejectSummary(0, []store.Reject{{Reason: reason}})
+		if text := fmt.Sprint(attrs); reason == "" || !ok || strings.Contains(text, secret) {
+			t.Errorf("reason %q gives %s", reason, text)
+		}
+	}
 }
 
 // A tracker the group has given up on may still be running. It cannot write

@@ -90,12 +90,26 @@ No new resource and no new price: the exploratory spread job runs on the same zz
 | --- | --- | --- | --- |
 | Holdout chain: one run-holdout parse and one analyze for 2026-11 | main | the Z2-S2 (zz-parse), Z2-S3b (zz-spark) and Z2-S4b (zz-engine) rows above | parse: about $4.1 at its 20 h cap; month job: under $3.36 at its 10 h cap; family and confirm: minutes each at $0.32025 an hour (METRICS.md "Discovery 2026-10: family job wall time"), at most $3.2025 each at the same cap; paid from credits. Lambda: $0, because the breaker stops engine/month=2026-11/ before 160,000 GB-s, and December's recorded engine total (METRICS.md "month_billed_gb_s_recorded after the sample") plus 160,000 stays under the 400,000 GB-s monthly allowance |
 
+## Live host (infra/main host.tf), not created while live_host_enabled is false
+Prices read 2026-12-24 from AWS's public price list files for us-east-2: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-2/index.csv (published 2026-12-24T01:39:42Z), https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-east-2/index.csv (published 2026-12-14T17:14:13Z) and https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/us-east-2/index.csv (published 2026-12-17T17:17:58Z). A month is 730 hours.
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| EC2 instance zz-live, t3.small, Linux, on demand (USE2-BoxUsage:t3.small); standard CPU credits, so no surplus-credit charge | main | $0.0208 an hour | 730 h x $0.0208 = $15.18 a month |
+| Root volume, 30 GB gp3 (USE2-EBS:VolumeUsage.gp3), baseline IOPS and throughput | main | $0.08 per GB-month | 30 x $0.08 = $2.40 a month |
+| Data volume zz-live-data, 20 GB gp3, baseline IOPS and throughput; billed while the instance is stopped too | main | $0.08 per GB-month | 20 x $0.08 = $1.60 a month |
+| Public IPv4 address on the instance (USE2-PublicIPv4:InUseAddress) | main | $0.005 an hour | 730 h x $0.005 = $3.65 a month |
+| CloudWatch Logs /zz/live, 14-day retention (USE2-DataProcessing-Bytes, USE2-TimedStorage-ByteHrs) | main | $0.50 per GB ingested; $0.03 per GB-month stored | at most $0.53 a month if the services log 1 GB; the volume is an assumption, not measured |
+| Final snapshot of the data volume (USE2-EBS:SnapshotUsage), only after Terraform deletes the volume, until someone deletes the snapshot | main | $0.05 per GB-month | at most 20 x $0.05 = $1.00 a month; $0 while the volume exists |
+| Security group, IAM role, instance profile, Session Manager shell | main | free (no price list checked) | $0 |
+| Total while on | | | $15.18 + $2.40 + $1.60 + $3.65 + $0.53 = $23.36 a month, inside the $30 line; a final snapshot adds at most $1.00 a month after the volume is gone |
+
+Data out to the internet is not in the total: that price was not read this session.
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |
 | Lambda Stockfish checks for signed-in players | Z3 | not yet created; $0: inside the free allowance left after the Z2 samples |
 | S3 storage of the data itself beyond the rows above | Z2 on | under $2 a month |
-| One EC2 host (Kafka, Postgres, monitoring, Go services) with its disk and public IP | Z3 on | not yet created; about $30 a month |
 | Load balancer for the load test | one week in Z4 | not yet created; about $4 |
 
 Not allowed without a superseding decision: NAT gateway, MSK, Kinesis, EMR, EKS, RDS (D4, D5, D7).

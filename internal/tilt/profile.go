@@ -35,6 +35,18 @@ const (
 // z95 is the normal quantile of a 95% interval.
 const z95 = 1.96
 
+// What the profile page says about the error of its losing-run numbers, in
+// points per 100 games. Simulation, not data: invented players, band "3+",
+// measure A of TestProfileBiasReport (bias_test.go, 4000 players, seed simSeed).
+// SimDrop is the drop the players were given after any loss, SimShownDrop what
+// the profile's number showed of it (downwards), and SimShownNoDrop what it
+// showed for players with no drop (upwards).
+const (
+	SimDrop        = "5"
+	SimShownDrop   = "1.6"
+	SimShownNoDrop = "1.7"
+)
+
 // Cell is the raw result of one band: games and mean residual. Variance is the
 // player's residual variance over all their games of that speed (s^2 in D80),
 // shared by the speed's cells.

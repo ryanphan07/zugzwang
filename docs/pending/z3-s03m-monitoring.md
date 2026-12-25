@@ -79,3 +79,9 @@ Nothing measured on the host; the laptop values above are not results.
 
 ## For docs/resume_log.md
 No entry: nothing runs on AWS yet.
+
+## Merge of #58's branch, which holds origin/main (25ef27d), 2026-12-24
+- Merged without conflicts after #58's branch was repaired. `make check` exit 0.
+- With S3h on main, `outcome="rejected"` no longer counts messages of players who left, so TrackerRejects does not fire for them.
+- Open: `gone` is not on the tracker's /metrics page (internal/stream/metrics.go) or its closing line (cmd/zugzwang/stream.go).
+- Open: TrackerRejects's first_look says to read the newest stream_rejects rows, which may be no_user rows of players who left.
