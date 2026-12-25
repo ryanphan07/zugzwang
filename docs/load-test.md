@@ -57,8 +57,23 @@ k6 and the replayer have CPUs of their own but not endless ones. Each run shows
 how busy both sets of CPUs were: when the generators' were full, a miss may be
 theirs and not the system's.
 
-The first run's factors ended at 16 and nothing had missed by then, so the list
-was made longer after it. The targets and the miss rules did not change.
+The longer list was added on 2026-12-24, after the first run (code a9837a3). Its
+factors ended at 16 (2, 3, 4, 6, 8, 12 and 16) and nothing had missed by then,
+so where the system gives way was still unknown. 20, 24, 32, 48 and 64 were
+added, and 3 and 6 left out. The targets, the miss rules, the
+limits and the three target runs did not change.
+
+A miss is the load generators' own, and no limit of the site, when everything
+missed is one of these: k6 dropped requests while at least 95% of the pages it
+did send were good, or the replayer sent less than 99% of its rate (or ran out
+of games) while the lag stayed within 5 s. The summary then says so. A slow
+Kafka can also hold the replayer back; the CPU figures show which side was busy.
+
+Every run, each step too, takes a 30-second CPU profile of the site and of the
+tracker and the CPU use of the four containers. The summary shows them, with up
+to ten of the costliest statements of each database, for the first target run
+and for the last step that ran. The steps of earlier runs had no
+profiler running, so their conditions were not quite the same.
 
 ## The machine
 
@@ -98,8 +113,8 @@ the branch `z3-s03f-live-services` (not yet on main on 2026-12-24).
 - The site's 500 players are not the stream's 1000. Each has one site's profile
   and there are no cohort curves. Nobody signs in, imports or is followed, so
   the site's follower and import worker are idle.
-- No Prometheus scrapes anything. `pg_stat_statements` is loaded, and each
-  target run takes a 30-second CPU profile of the site and of the tracker.
+- No Prometheus scrapes anything. `pg_stat_statements` is loaded, and each run
+  takes a 30-second CPU profile of the site and of the tracker.
 
 ## Running it again, after a fix
 

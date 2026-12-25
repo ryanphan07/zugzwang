@@ -53,6 +53,52 @@ func TestVerdict(t *testing.T) {
 	}
 }
 
+func TestGeneratorLimit(t *testing.T) {
+	const dropped = "k6 dropped requests while the pages it did send met the target"
+	const slow = "the replayer could not reach its rate"
+	// 990 pages sent and 10 dropped, unless a case changes them.
+	drops := func(good int, sentPerSecond, lagP99 float64) Run {
+		r := run(good, sentPerSecond, lagP99)
+		r.Pages.Sent, r.Pages.Dropped = 900, 100
+		return r
+	}
+	exhausted := run(1000, 500, 1)
+	exhausted.Games.Produced.Exhausted = true
+	died := run(1000, 400, 1)
+	died.Problem = "the tracker ran out of memory"
+	for _, c := range []struct {
+		name string
+		run  Run
+		want string
+	}{
+		{"held", run(1000, 500, 1), ""},
+		{"only dropped pages", drops(900, 500, 1), dropped},
+		{"slow pages and drops", drops(800, 500, 1), ""},
+		{"slow pages, none dropped that matter", run(900, 500, 1), ""},
+		{"rate not sent", run(1000, 400, 1), slow},
+		{"games ran out", exhausted, slow},
+		{"both generators", drops(900, 400, 1), dropped + ", and " + slow},
+		{"rate not sent and lag over", run(1000, 400, 9), ""},
+		{"rate not sent and pages slow", run(900, 400, 1), ""},
+		{"lag over", run(1000, 500, 9), ""},
+		{"tracker died", died, ""},
+	} {
+		if got := c.run.GeneratorLimit(); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+
+	step := drops(900, 2*EventRate, 1)
+	step.Asked = Asked{Factor: 2, PageRate: 2 * PageRate, EventRate: 2 * EventRate}
+	var out strings.Builder
+	if err := Summary(&out, []Run{run(1000, 500, 1)}, []Run{step}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "generator was the limit at ×2: " + dropped; !strings.Contains(out.String(), want) {
+		t.Errorf("no %q in:\n%s", want, &out)
+	}
+}
+
 func TestMedianAndWorst(t *testing.T) {
 	broken := run(500, 500, 1)
 	broken.Games = nil
