@@ -43,6 +43,30 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	return &Store{pool}, nil
 }
 
+// PoolStats is how the connection pool is used.
+type PoolStats struct {
+	InUse, Idle, Max int
+	Waits            int64 // acquires that found no idle connection, since Open
+}
+
+// PoolStats reads the pool's counters; it does not ask the database.
+func (s *Store) PoolStats() PoolStats {
+	p := s.pool.Stat()
+	return PoolStats{
+		InUse: int(p.AcquiredConns()), Idle: int(p.IdleConns()), Max: int(p.MaxConns()),
+		Waits: p.EmptyAcquireCount(),
+	}
+}
+
+// Accounts is the number of users: a count, never an ID.
+func (s *Store) Accounts(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count accounts: %w", err)
+	}
+	return n, nil
+}
+
 // Close waits for running queries and closes every connection.
 func (s *Store) Close() { s.pool.Close() }
 

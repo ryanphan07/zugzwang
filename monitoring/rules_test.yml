@@ -324,3 +324,340 @@ tests:
       - eval_time: 80m
         alertname: TrackerRejects
         exp_alerts: []
+
+  # a site gone for over 2 minutes fires SiteDown
+  - name: 'a site gone for over 2 minutes fires SiteDown'
+    interval: 15s
+    input_series:
+      - series: 'up{job="site", instance="127.0.0.1:9102"}'
+        values: '1x8 0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SiteDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: SiteDown
+        exp_alerts:
+          - exp_labels:
+              job: 'site'
+              instance: '127.0.0.1:9102'
+            exp_annotations:
+              summary: 'Prometheus cannot reach the site.'
+              first_look: 'See whether the zz-live-site service has a running task, and read its last lines in the log group /zz/live.'
+
+  # a site that is back within 2 minutes does not
+  - name: 'a site that is back within 2 minutes does not'
+    interval: 15s
+    input_series:
+      - series: 'up{job="site", instance="127.0.0.1:9102"}'
+        values: '1x8 0x6 1x20'
+    alert_rule_test:
+      - eval_time: 3m30s
+        alertname: SiteDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: SiteDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: SiteDown
+        exp_alerts: []
+
+  # 1 request in 10 failing for 10 minutes fires SiteErrors
+  - name: '1 request in 10 failing for 10 minutes fires SiteErrors'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="200", job="site", instance="127.0.0.1:9102"}'
+        values: '0+9x80'
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="500", job="site", instance="127.0.0.1:9102"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: SiteErrors
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SiteErrors
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations:
+              summary: 'More than 5 % of the site''s requests have failed for 10 minutes.'
+              first_look: 'Open the dashboard to see which page fails, then search the site''s log for "level=ERROR" and "level=WARN".'
+
+  # 1 request in 50 failing does not
+  - name: '1 request in 50 failing does not'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="200", job="site", instance="127.0.0.1:9102"}'
+        values: '0+49x80'
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="500", job="site", instance="127.0.0.1:9102"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: SiteErrors
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SiteErrors
+        exp_alerts: []
+
+  # a burst of failures shorter than 10 minutes does not
+  - name: 'a burst of failures shorter than 10 minutes does not'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="200", job="site", instance="127.0.0.1:9102"}'
+        values: '0+10x80'
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="500", job="site", instance="127.0.0.1:9102"}'
+        values: '0x8 0+10x12 120x60'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: SiteErrors
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: SiteErrors
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: SiteErrors
+        exp_alerts: []
+
+  # a site nobody visits does not
+  - name: 'a site nobody visits does not'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="200", job="site", instance="127.0.0.1:9102"}'
+        values: '5x80'
+      - series: 'zugzwang_site_requests_total{page="GET /profile", status="500", job="site", instance="127.0.0.1:9102"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: SiteErrors
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: SiteErrors
+        exp_alerts: []
+
+  # an import without progress for over 15 minutes fires ImportsStuck
+  - name: 'an import without progress for over 15 minutes fires ImportsStuck'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_import_idle_seconds{job="site", instance="127.0.0.1:9102"}'
+        values: '0+15x100'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: ImportsStuck
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: ImportsStuck
+        exp_alerts:
+          - exp_labels:
+              job: 'site'
+              instance: '127.0.0.1:9102'
+            exp_annotations:
+              summary: 'An import is waiting or running and none has made progress for 15 minutes.'
+              first_look: 'Search the site''s log for "import", then see whether Lichess answers. A restart of the site queues the imports again.'
+
+  # slow imports that keep moving do not
+  - name: 'slow imports that keep moving do not'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_import_idle_seconds{job="site", instance="127.0.0.1:9102"}'
+        values: '0+15x40 0+15x40 0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ImportsStuck
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ImportsStuck
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: ImportsStuck
+        exp_alerts: []
+
+  # a backup 26 hours old fires NoBackup
+  - name: 'a backup 26 hours old fires NoBackup'
+    interval: 1m
+    input_series:
+      - series: 'zugzwang_backup_last_success_timestamp_seconds{job="node", instance="127.0.0.1:9100"}'
+        values: '0x1700'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: NoBackup
+        exp_alerts: []
+      - eval_time: 26h1m
+        alertname: NoBackup
+        exp_alerts:
+          - exp_labels:
+              job: 'node'
+              instance: '127.0.0.1:9100'
+            exp_annotations:
+              summary: 'The database has not been backed up for over 26 hours.'
+              first_look: 'Search the log group /zz/live for streams starting backup/, newest first.'
+
+  # a backup every day does not
+  - name: 'a backup every day does not'
+    interval: 1m
+    input_series:
+      - series: 'zugzwang_backup_last_success_timestamp_seconds{job="node", instance="127.0.0.1:9100"}'
+        values: '0x1439 86400x1439 172800x100'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: NoBackup
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: NoBackup
+        exp_alerts: []
+      - eval_time: 49h
+        alertname: NoBackup
+        exp_alerts: []
+
+  # no backup ever recorded fires NoBackupRecorded after 26 hours
+  - name: 'no backup ever recorded fires NoBackupRecorded after 26 hours'
+    interval: 1m
+    input_series:
+      - series: 'up{job="node", instance="127.0.0.1:9100"}'
+        values: '1x1700'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: NoBackupRecorded
+        exp_alerts: []
+      - eval_time: 26h1m
+        alertname: NoBackupRecorded
+        exp_alerts:
+          - exp_labels: {}
+            exp_annotations:
+              summary: 'No backup of the database has been recorded for 26 hours.'
+              first_look: 'Search the log group /zz/live for streams starting backup/, newest first.'
+
+  # a first backup within 26 hours does not
+  - name: 'a first backup within 26 hours does not'
+    interval: 1m
+    input_series:
+      - series: 'up{job="node", instance="127.0.0.1:9100"}'
+        values: '1x1700'
+      - series: 'zugzwang_backup_last_success_timestamp_seconds{job="node", instance="127.0.0.1:9100"}'
+        values: '_x1440 86400x260'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: NoBackupRecorded
+        exp_alerts: []
+      - eval_time: 26h1m
+        alertname: NoBackupRecorded
+        exp_alerts: []
+      - eval_time: 28h
+        alertname: NoBackupRecorded
+        exp_alerts: []
+
+  # a disk over 80 % full for 10 minutes fires DiskAlmostFull
+  - name: 'a disk over 80 % full for 10 minutes fires DiskAlmostFull'
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/disk/data", job="node", instance="127.0.0.1:9100"}'
+        values: '100x80'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/disk/data", job="node", instance="127.0.0.1:9100"}'
+        values: '19x80'
+      - series: 'node_filesystem_size_bytes{mountpoint="/disk/root", job="node", instance="127.0.0.1:9100"}'
+        values: '100x80'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/disk/root", job="node", instance="127.0.0.1:9100"}'
+        values: '60x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: DiskAlmostFull
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: DiskAlmostFull
+        exp_alerts:
+          - exp_labels:
+              job: 'node'
+              instance: '127.0.0.1:9100'
+              mountpoint: '/disk/data'
+            exp_annotations:
+              summary: 'A disk of the host is over 80 % full.'
+              first_look: 'The mountpoint label says which. /disk/data holds Postgres, Kafka and Prometheus; /disk/root holds images, logs and swap.'
+
+  # a disk at 79 % does not
+  - name: 'a disk at 79 % does not'
+    interval: 15s
+    input_series:
+      - series: 'node_filesystem_size_bytes{mountpoint="/disk/data", job="node", instance="127.0.0.1:9100"}'
+        values: '100x80'
+      - series: 'node_filesystem_avail_bytes{mountpoint="/disk/data", job="node", instance="127.0.0.1:9100"}'
+        values: '21x80'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: DiskAlmostFull
+        exp_alerts: []
+      - eval_time: 19m
+        alertname: DiskAlmostFull
+        exp_alerts: []
+
+  # under 10 % of memory available for 10 minutes fires MemoryAlmostFull
+  - name: 'under 10 % of memory available for 10 minutes fires MemoryAlmostFull'
+    interval: 15s
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{job="node", instance="127.0.0.1:9100"}'
+        values: '100x80'
+      - series: 'node_memory_MemAvailable_bytes{job="node", instance="127.0.0.1:9100"}'
+        values: '9x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: MemoryAlmostFull
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: MemoryAlmostFull
+        exp_alerts:
+          - exp_labels:
+              job: 'node'
+              instance: '127.0.0.1:9100'
+            exp_annotations:
+              summary: 'The host has less than 10 % of its memory available.'
+              first_look: 'Open the dashboard''s memory and swap panel, then `docker stats` on the host through Session Manager.'
+
+  # a short shortage of memory does not
+  - name: 'a short shortage of memory does not'
+    interval: 15s
+    input_series:
+      - series: 'node_memory_MemTotal_bytes{job="node", instance="127.0.0.1:9100"}'
+        values: '100x80'
+      - series: 'node_memory_MemAvailable_bytes{job="node", instance="127.0.0.1:9100"}'
+        values: '50x8 5x32 50x40'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: MemoryAlmostFull
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: MemoryAlmostFull
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: MemoryAlmostFull
+        exp_alerts: []
+
+  # a node_exporter gone for over 5 minutes fires HostNumbersMissing
+  - name: 'a node_exporter gone for over 5 minutes fires HostNumbersMissing'
+    interval: 15s
+    input_series:
+      - series: 'up{job="node", instance="127.0.0.1:9100"}'
+        values: '1x8 0x40'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: HostNumbersMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: HostNumbersMissing
+        exp_alerts:
+          - exp_labels:
+              job: 'node'
+              instance: '127.0.0.1:9100'
+            exp_annotations:
+              summary: 'Prometheus cannot reach node_exporter, so disk, memory and backup alarms are blind.'
+              first_look: 'See whether the zz-live-node-exporter service has a running task.'
+
+  # a node_exporter that restarts does not
+  - name: 'a node_exporter that restarts does not'
+    interval: 15s
+    input_series:
+      - series: 'up{job="node", instance="127.0.0.1:9100"}'
+        values: '1x8 0x8 1x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HostNumbersMissing
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: HostNumbersMissing
+        exp_alerts: []

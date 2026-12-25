@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -34,17 +33,24 @@ type site struct {
 
 func startSite(t *testing.T, dbURL string, env ...string) *site {
 	t.Helper()
-	return startSiteWith(t, dbURL, []string{"serve"}, env...)
+	return startServe(t, dbURL, []string{"serve"}, env...)
 }
 
-func startSiteWith(t *testing.T, dbURL string, args []string, env ...string) *site {
+// freeAddr is a 127.0.0.1 address that is free now.
+func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0") // a port that is free now
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
 	ln.Close()
+	return ln.Addr().String()
+}
+
+// startServe is startSite with the command's arguments.
+func startServe(t *testing.T, dbURL string, args []string, env ...string) *site {
+	t.Helper()
+	addr := freeAddr(t)
 	cmd, out := zugzwang(t, dbURL, args...)
 	cmd.Env = append(cmd.Env, "ZZ_LISTEN="+addr, "ZZ_CONTACT_EMAIL=dev@zugzwang.test",
 		"ZZ_TOKEN_KEY="+base64.StdEncoding.EncodeToString(serveKey))
@@ -178,17 +184,65 @@ func TestServeWithoutKafka(t *testing.T) {
 	}
 }
 
+// The metrics have a listener of their own; the public port does not serve them.
+func TestServeMetricsAreNotOnThePublicPort(t *testing.T) {
+	t.Parallel()
+	_, db := storetest.New(t)
+	metrics := freeAddr(t)
+	_, port, err := net.SplitHostPort(metrics)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := startServe(t, db.Config().ConnString(), []string{"serve", "-metrics-port", port}, "ZZ_KAFKA_BROKERS=127.0.0.1:1")
+	for _, path := range []string{"/", "/about"} {
+		if status, _ := site.get(path); status != http.StatusOK {
+			t.Fatalf("%s = %d", path, status)
+		}
+	}
+	if status, body := site.get("/metrics"); status != http.StatusNotFound || strings.Contains(body, "zugzwang_site_") {
+		t.Errorf("the public port answers /metrics with %d", status)
+	}
+
+	res, err := http.Get("http://" + metrics + "/metrics")
+	if err != nil {
+		site.fail(err.Error())
+	}
+	body, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("metrics = %d %v", res.StatusCode, err)
+	}
+	for _, want := range []string{
+		`zugzwang_site_requests_total{page="GET /about",status="200"} 1`,
+		`zugzwang_site_requests_total{page="/",status="404"} 1`,
+		"zugzwang_site_imports_waiting 0\n",
+		"zugzwang_site_lichess_streams 0\n",
+		"zugzwang_site_players 0\n",
+		`zugzwang_site_db_connections{state="idle"} `,
+	} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("metrics lack %q in:\n%s", want, body)
+		}
+	}
+	if res, err := http.Get("http://" + metrics + "/about"); err != nil || res.StatusCode != http.StatusNotFound {
+		t.Errorf("the metrics port serves pages: %v", err)
+	} else {
+		res.Body.Close()
+	}
+	if out := site.stop(); !strings.Contains(out, "http://"+metrics+"/metrics") {
+		t.Errorf("serve did not say where its metrics are:\n%s", out)
+	}
+}
+
 // The profiler is on 127.0.0.1 at its own port, and never on the site.
 func TestServePprofIsApart(t *testing.T) {
 	t.Parallel()
 	_, db := storetest.New(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:0") // a port that is free now
+	_, port, err := net.SplitHostPort(freeAddr(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
-	ln.Close()
-	site := startSiteWith(t, db.Config().ConnString(), []string{"serve", "-pprof-port", port}, "ZZ_KAFKA_BROKERS=127.0.0.1:1")
+	site := startServe(t, db.Config().ConnString(), []string{"serve", "-pprof-port", port}, "ZZ_KAFKA_BROKERS=127.0.0.1:1")
 	if status, _ := site.get("/debug/pprof/cmdline"); status != http.StatusNotFound {
 		t.Errorf("the site answers %d to /debug/pprof/cmdline", status)
 	}
@@ -204,9 +258,9 @@ func TestServePprofIsApart(t *testing.T) {
 }
 
 func TestServeRefusesBadFlags(t *testing.T) {
-	for _, args := range [][]string{{"-pprof-port", "70000"}, {"-pprof-port", "-1"}, {"extra"}, {"-nope"}} {
+	for _, args := range [][]string{{"-metrics-port", "70000"}, {"-metrics-port", "-1"}, {"-pprof-port", "70000"}, {"-pprof-port", "-1"}, {"extra"}, {"-nope"}} {
 		if err := run(context.Background(), append([]string{"serve"}, args...)); !errors.Is(err, errUsage) {
-			t.Errorf("serve %v: %v", args, err)
+			t.Errorf("serve %v = %v, want the usage", args, err)
 		}
 	}
 }

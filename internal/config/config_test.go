@@ -21,7 +21,7 @@ func unset(t *testing.T, keys ...string) {
 
 func TestLoad(t *testing.T) {
 	unset(t, "ZZ_CONTACT_EMAIL", "ZZ_DATA_DIR", "ZZ_PLAYER_SALT", "ZZ_STOCKFISH_PATH", "ZZ_DATA_BUCKET",
-		"ZZ_CHESSCOM_USER", "ZZ_LICHESS_USER", "ZZ_DATABASE_URL", "ZZ_TOKEN_KEY", "ZZ_BASE_URL", "ZZ_LISTEN", "ZZ_KAFKA_BROKERS", "ZZ_FOLLOW_MAX", "ZZ_BEHIND_CLOUDFRONT")
+		"ZZ_CHESSCOM_USER", "ZZ_LICHESS_USER", "ZZ_DATABASE_URL", "ZZ_TOKEN_KEY", "ZZ_BASE_URL", "ZZ_LISTEN", "ZZ_KAFKA_BROKERS", "ZZ_FOLLOW_MAX", "ZZ_BEHIND_CLOUDFRONT", "ZZ_BACKUP_METRICS_DIR")
 	path := filepath.Join(t.TempDir(), "env")
 	body := "# comment\n\nZZ_CONTACT_EMAIL=\"dev@zugzwang.test\"\nexport ZZ_PLAYER_SALT = from-file\nZZ_STOCKFISH_PATH=/usr/local/bin/stockfish\nnot a setting\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {

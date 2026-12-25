@@ -35,6 +35,14 @@ func (s *siteFollower) State(user string) follow.State {
 	return follow.Connecting
 }
 
+// Open is the number of Lichess event streams open right now.
+func (s *siteFollower) Open() int {
+	if f := s.current.Load(); f != nil {
+		return f.Open()
+	}
+	return 0
+}
+
 // run follows players until ctx ends, and starts again after an error.
 func (s *siteFollower) run(ctx context.Context) {
 	for wait := minFollowWait; ; wait = min(2*wait, maxFollowWait) {

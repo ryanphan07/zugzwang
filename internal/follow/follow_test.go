@@ -491,6 +491,9 @@ func TestState(t *testing.T) {
 	}
 	is("zzfx_alice", follow.Connected)
 	is("zzfx_bruno", follow.Full)
+	if n := w.follower.Open(); n != 1 {
+		t.Errorf("%d streams open with one place, want 1", n)
+	}
 	if got := w.follower.State("zzfx_stranger"); got != follow.Connecting {
 		t.Errorf("a user who is not followed has state %d", got)
 	}
@@ -498,6 +501,9 @@ func TestState(t *testing.T) {
 	w.ready("zzfx_alice", 1)
 	w.lichess.drop("zzfx_alice")
 	is("zzfx_alice", follow.Connecting) // and it stays so until hold closes
+	if n := w.follower.Open(); n != 0 {
+		t.Errorf("%d streams open after the only one broke, want 0", n)
+	}
 	close(hold)
 	is("zzfx_alice", follow.Connected)
 

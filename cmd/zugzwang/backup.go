@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/ryanphan07/zugzwang/internal/backup"
 	"github.com/ryanphan07/zugzwang/internal/config"
@@ -27,6 +28,13 @@ func runBackupUpload(ctx context.Context) error {
 	}
 	if err := backup.Upload(ctx, to, cfg.BackupDir); err != nil {
 		return fmt.Errorf("backup-upload: %w", err)
+	}
+	// The dump is safe in S3 by now. A failure here only means the alarm on a
+	// missing backup will ring although there is one, so it fails the task too.
+	if cfg.BackupMetricsDir != "" {
+		if err := backup.RecordSuccess(cfg.BackupMetricsDir, time.Now()); err != nil {
+			return fmt.Errorf("backup-upload: %w", err)
+		}
 	}
 	return nil
 }

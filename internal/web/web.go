@@ -52,6 +52,7 @@ type Options struct {
 	// BehindCloudFront says that only CloudFront can reach this server, so its
 	// request headers can be believed.
 	BehindCloudFront bool
+	Metrics          *Metrics         // nil counts nothing
 	Now              func() time.Time // nil means time.Now
 }
 
@@ -101,7 +102,7 @@ func New(o Options) (http.Handler, error) {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		s.message(w, http.StatusNotFound, "Page not found", "There is nothing at this address.")
 	})
-	return logged(s.secured(s.modernTLS(mux))), nil
+	return logged(s.Metrics, s.secured(s.modernTLS(mux))), nil
 }
 
 // page is what every template gets; the layout reads the first three.
@@ -190,6 +191,7 @@ func (s *site) login(w http.ResponseWriter, r *http.Request) {
 		s.broken(w, "start sign-in", err)
 		return
 	}
+	s.Metrics.signInStarted()
 	http.Redirect(w, r, url, http.StatusSeeOther)
 }
 
@@ -225,6 +227,7 @@ func (s *site) callback(w http.ResponseWriter, r *http.Request) {
 		s.broken(w, "store sign-in", err)
 		return
 	}
+	s.Metrics.signInFinished()
 	// A second sign-in gets a new token; the one it replaces would otherwise stay
 	// valid at Lichess with no row left to revoke it from.
 	if old, err := s.Sealer.Open(replaced, user); err == nil && string(old) != token {
@@ -416,15 +419,18 @@ func (w *statusWriter) WriteHeader(status int) {
 
 // logged writes one line per request with the route's pattern, never the URL:
 // the callback's query holds the authorization code, and a path can hold anything.
-// Health checks come every few seconds and are left out.
-func logged(next http.Handler) http.Handler {
+// Health checks come every few seconds and are left out of the log. Every
+// request is counted in m under the same pattern.
+func logged(m *Metrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{w, http.StatusOK}
 		next.ServeHTTP(sw, r)
+		took := time.Since(start)
+		m.request(r.Pattern, sw.status, took)
 		if r.Pattern == healthRoute {
 			return
 		}
-		slog.Info("request", "route", r.Pattern, "status", sw.status, "duration", time.Since(start).Round(time.Millisecond))
+		slog.Info("request", "route", r.Pattern, "status", sw.status, "duration", took.Round(time.Millisecond))
 	})
 }

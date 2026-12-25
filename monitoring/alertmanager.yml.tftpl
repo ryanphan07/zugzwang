@@ -1,0 +1,24 @@
+# Alertmanager's only receiver: an email through the SNS topic zz-live-alarms,
+# signed with the task role (infra/main/live_monitoring.tf fills in the two
+# variables). monitoring/check.sh checks a filled copy.
+route:
+  receiver: email
+  group_by: [alertname]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 12h # an alarm that stays on is sent again twice a day
+
+receivers:
+  - name: email
+    sns_configs:
+      - topic_arn: ${topic_arn}
+        sigv4:
+          region: ${region}
+        send_resolved: true
+        subject: 'Zugzwang {{ .Status }}: {{ .CommonLabels.alertname }}'
+        message: |
+          {{ range .Alerts }}{{ .Status }}: {{ .Annotations.summary }}
+          First look: {{ .Annotations.first_look }}
+          {{ range .Labels.SortedPairs }}{{ .Name }}={{ .Value }} {{ end }}
+
+          {{ end }}

@@ -169,8 +169,10 @@ run "on" {
   # ---- Task
 
   assert {
-    condition     = aws_ecs_task_definition.backup[0].network_mode == "host" && [for v in aws_ecs_task_definition.backup[0].volume : v.host_path == null || v.host_path == ""] == [true]
-    error_message = "The task reaches Postgres on 127.0.0.1 and keeps the dump on a volume of its own."
+    condition = aws_ecs_task_definition.backup[0].network_mode == "host" && {
+      for v in aws_ecs_task_definition.backup[0].volume : v.name => coalesce(v.host_path, "-")
+    } == { backup = "-", metrics = "/data/metrics" }
+    error_message = "The task reaches Postgres on 127.0.0.1 and keeps the dump on a volume of its own; only the time of the backup stays on the host."
   }
   assert {
     condition = [for c in jsondecode(aws_ecs_task_definition.backup[0].container_definitions) : c.name] == ["dump", "upload"] && (

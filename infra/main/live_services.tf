@@ -65,7 +65,7 @@ locals {
 
   # One entry per service. In containers, memoryReservation is the soft limit
   # and memory the hard one, in MiB. The limits are starting values that nobody
-  # has measured on the host; room must stay for monitoring.
+  # has measured on the host. Monitoring's are in live_monitoring.tf.
   #
   # portMappings publish nothing on the host network. They make ECS reserve the
   # port until the old task has stopped, so a second copy cannot start on the
@@ -182,7 +182,7 @@ locals {
         name      = "site"
         image     = local.live_zugzwang_image
         essential = true
-        command   = ["serve"]
+        command   = ["serve", "-metrics-port", "9102"] # on 127.0.0.1 only; Prometheus scrapes it
         environment = concat(local.live_go_environment, [
           { name = "ZZ_LISTEN", value = "${join("", aws_instance.live[*].private_ip)}:${local.live_site_port}" },
           { name = "ZZ_BASE_URL", value = local.live_site_url },
@@ -195,7 +195,10 @@ locals {
           { name = "ZZ_TOKEN_KEY", valueFrom = local.live_secret_arns.token_key },
           { name = "ZZ_CONTACT_EMAIL", valueFrom = local.live_secret_arns.contact_email },
         ])
-        portMappings      = [{ containerPort = local.live_site_port, hostPort = local.live_site_port, protocol = "tcp" }]
+        portMappings = [
+          { containerPort = local.live_site_port, hostPort = local.live_site_port, protocol = "tcp" },
+          { containerPort = 9102, hostPort = 9102, protocol = "tcp" },
+        ]
         memoryReservation = 128
         memory            = 384
         stopTimeout       = 30
@@ -229,7 +232,7 @@ resource "aws_ecs_task_definition" "live" {
   requires_compatibilities = ["EC2"]
   network_mode             = "host"
   execution_role_arn       = aws_iam_role.live_exec[0].arn
-  # No task_role_arn: no container calls AWS.
+  # No task_role_arn: no container of these calls AWS.
 
   container_definitions = jsonencode([
     for c in local.live_tasks[each.key].containers : merge(c, {
