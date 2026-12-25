@@ -41,11 +41,14 @@ func bucketBound(i int) time.Duration {
 
 // Metrics is what one tracker measures about itself. An event is one message,
 // counted once, when the transaction that applied it has committed. Its lag runs
-// from when it was produced to that commit (see age).
+// from when it was produced to that commit (see age). Events produced during a
+// warm-up are counted as events but left out of every lag figure.
 type Metrics struct {
 	mu          sync.Mutex
 	buckets     [histBuckets]int64
 	events      int64
+	warmup      time.Duration // from the first event produced; its events have no lag figures
+	measured    int64         // events in the lag figures
 	lagSum      time.Duration
 	lagMax      time.Duration
 	first, last time.Time // the earliest event produced and the latest committed
@@ -63,6 +66,14 @@ type Metrics struct {
 // NewMetrics returns empty Metrics; give it to a Tracker in Options.
 func NewMetrics() *Metrics { return &Metrics{started: time.Now()} }
 
+// SkipWarmup leaves events produced in the first d, counted from the earliest
+// one, out of the lag figures. Call it before the first commit.
+func (m *Metrics) SkipWarmup(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.warmup = d
+}
+
 // KeepSeries keeps every later consumer lag sample for Report. The series grows
 // for as long as the tracker runs, so call it only when a report will be written.
 func (m *Metrics) KeepSeries() {
@@ -76,15 +87,19 @@ func (m *Metrics) committed(records []*kgo.Record, at time.Time) {
 	defer m.mu.Unlock()
 	for _, r := range records {
 		lag := age(r, at)
-		m.buckets[bucketOf(lag)]++
-		m.lagSum += lag
-		m.lagMax = max(m.lagMax, lag)
 		// Counted back from the commit, so that the span between two of this
 		// process's time.Now() readings does not move with the wall clock.
 		if produced := at.Add(-lag); m.events == 0 || produced.Before(m.first) {
 			m.first = produced
 		}
 		m.events++
+		if at.Add(-lag).Sub(m.first) < m.warmup {
+			continue
+		}
+		m.measured++
+		m.buckets[bucketOf(lag)]++
+		m.lagSum += lag
+		m.lagMax = max(m.lagMax, lag)
 	}
 	if len(records) > 0 && at.After(m.last) {
 		m.last = at
@@ -94,10 +109,10 @@ func (m *Metrics) committed(records []*kgo.Record, at time.Time) {
 // quantile is the lag that a share q of the events did not exceed. The caller
 // holds mu.
 func (m *Metrics) quantile(q float64) time.Duration {
-	if m.events == 0 {
+	if m.measured == 0 {
 		return 0
 	}
-	rank := max(int64(math.Ceil(q*float64(m.events))), 1)
+	rank := max(int64(math.Ceil(q*float64(m.measured))), 1)
 	var seen int64
 	for i, n := range m.buckets {
 		if seen += n; seen >= rank {
@@ -188,8 +203,10 @@ type Quantiles struct {
 // numbers.
 type Report struct {
 	Events int64 `json:"events"`
+	// MeasuredEvents are those in LagSeconds: all but the warm-up's.
+	MeasuredEvents int64 `json:"measured_events"`
 	// EventsPerSecond is Events over SpanSeconds, which runs from the first
-	// event's produce time to the last commit.
+	// event's produce time to the last commit; both include any warm-up.
 	EventsPerSecond float64         `json:"events_per_second"`
 	SpanSeconds     float64         `json:"span_seconds"`
 	LagSeconds      Quantiles       `json:"lag_seconds"`
@@ -210,7 +227,7 @@ func (m *Metrics) Report(counts Counts) Report {
 // totals is a Report without the series. The caller holds mu.
 func (m *Metrics) totals(counts Counts) Report {
 	r := Report{
-		Events: m.events,
+		Events: m.events, MeasuredEvents: m.measured,
 		LagSeconds: Quantiles{
 			m.quantile(0.50).Seconds(), m.quantile(0.95).Seconds(), m.quantile(0.99).Seconds(), m.lagMax.Seconds(),
 		},
@@ -262,7 +279,7 @@ func (m *Metrics) WritePrometheus(w io.Writer, counts Counts) error {
 	line("%s{quantile=\"0.95\"} %g", lag, r.LagSeconds.P95)
 	line("%s{quantile=\"0.99\"} %g", lag, r.LagSeconds.P99)
 	line("%s_sum %g", lag, sum)
-	line("%s_count %d", lag, r.Events)
+	line("%s_count %d", lag, r.MeasuredEvents)
 	value("zugzwang_tracker_lag_max_seconds", "gauge", "Largest time from produced to committed.", r.LagSeconds.Max)
 	value("zugzwang_tracker_consumer_lag_messages", "gauge", "Messages in the topic not yet applied, at the last sample.", float64(current))
 	value("zugzwang_tracker_consumer_lag_age_seconds", "gauge", "Seconds since the last successful sample of the consumer lag, or since the start.", age)

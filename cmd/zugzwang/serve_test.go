@@ -234,9 +234,32 @@ func TestServeMetricsAreNotOnThePublicPort(t *testing.T) {
 	}
 }
 
-func TestServeRefusesBadArguments(t *testing.T) {
-	for _, args := range [][]string{{"-metrics-port", "70000"}, {"-metrics-port", "-1"}, {"extra"}, {"-nope"}} {
-		if err := runServe(context.Background(), args); !errors.Is(err, errUsage) {
+// The profiler is on 127.0.0.1 at its own port, and never on the site.
+func TestServePprofIsApart(t *testing.T) {
+	t.Parallel()
+	_, db := storetest.New(t)
+	_, port, err := net.SplitHostPort(freeAddr(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := startServe(t, db.Config().ConnString(), []string{"serve", "-pprof-port", port}, "ZZ_KAFKA_BROKERS=127.0.0.1:1")
+	if status, _ := site.get("/debug/pprof/cmdline"); status != http.StatusNotFound {
+		t.Errorf("the site answers %d to /debug/pprof/cmdline", status)
+	}
+	res, err := http.Get("http://127.0.0.1:" + port + "/debug/pprof/cmdline")
+	if err != nil {
+		site.fail(err.Error())
+	}
+	defer res.Body.Close()
+	if body, err := io.ReadAll(res.Body); err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(body), "serve") {
+		t.Errorf("profiler: %d %v", res.StatusCode, err)
+	}
+	site.stop()
+}
+
+func TestServeRefusesBadFlags(t *testing.T) {
+	for _, args := range [][]string{{"-metrics-port", "70000"}, {"-metrics-port", "-1"}, {"-pprof-port", "70000"}, {"-pprof-port", "-1"}, {"extra"}, {"-nope"}} {
+		if err := run(context.Background(), append([]string{"serve"}, args...)); !errors.Is(err, errUsage) {
 			t.Errorf("serve %v = %v, want the usage", args, err)
 		}
 	}

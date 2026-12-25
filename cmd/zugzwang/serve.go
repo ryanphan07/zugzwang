@@ -28,13 +28,24 @@ var lichessBaseURL = history.LichessBaseURL
 // sign-in, imports and the follower, so the whole process sends one request at
 // a time (D2).
 //
-// With -metrics-port it also serves /metrics, on 127.0.0.1 only and on a
-// listener of its own, so the site's public port never has it.
+// With -metrics-port it also serves /metrics, and with -pprof-port Go's
+// profiler. Each is off by default and on 127.0.0.1 only, on a listener of its
+// own, so the site's public port never has it.
 func runServe(ctx context.Context, args []string) (err error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	port := fs.Int("metrics-port", 0, "serve /metrics on 127.0.0.1 at this port; 0 means off")
-	if err := fs.Parse(args); err != nil || !validPort(*port) || fs.NArg() > 0 {
+	pprofPort := fs.Int("pprof-port", 0, "serve /debug/pprof on 127.0.0.1 at this port; 0 means off")
+	if err := fs.Parse(args); err != nil || !validPort(*port) || !validPort(*pprofPort) || fs.NArg() > 0 {
 		return errUsage
+	}
+	if *pprofPort != 0 {
+		mux := http.NewServeMux()
+		handlePprof(mux)
+		_, stop, err := localServer(*pprofPort, mux)
+		if err != nil {
+			return fmt.Errorf("serve: profiler: %w", err)
+		}
+		defer stop()
 	}
 	cfg, err := config.Load(".env")
 	if err != nil {
@@ -93,11 +104,12 @@ func runServe(ctx context.Context, args []string) (err error) {
 	var metrics *web.Metrics
 	if *port != 0 {
 		metrics = web.NewMetrics()
-		_, stop, err := localServer(*port, web.MetricsHandler(metrics, siteGauges(db, im, follower)))
+		addr, stop, err := localServer(*port, web.MetricsHandler(metrics, siteGauges(db, im, follower)))
 		if err != nil {
-			return err
+			return fmt.Errorf("serve: metrics: %w", err)
 		}
 		defer stop()
+		slog.Info("metrics on", "address", "http://"+addr.String()+"/metrics")
 	}
 
 	handler, err := web.New(web.Options{

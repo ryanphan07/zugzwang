@@ -206,3 +206,28 @@ func TestMetricsDatabaseClosed(t *testing.T) {
 		t.Errorf("lag %g, want the last sample's 0", got)
 	}
 }
+
+// Events produced in the warm-up count as events and have no lag figures.
+func TestMetricsWarmup(t *testing.T) {
+	m := NewMetrics()
+	m.SkipWarmup(10 * time.Second)
+	start := time.Now()
+	record := func(after time.Duration) []*kgo.Record { return []*kgo.Record{{Timestamp: start.Add(after)}} }
+	m.committed(record(0), start.Add(30*time.Second)) // 30 s late, in the warm-up
+	m.committed(record(9*time.Second), start.Add(29*time.Second))
+	if got := m.Report(Counts{}); got.Events != 2 || got.MeasuredEvents != 0 || got.LagSeconds != (Quantiles{}) {
+		t.Errorf("after the warm-up's events: %+v", got)
+	}
+	m.committed(record(10*time.Second), start.Add(11*time.Second))
+	got := m.Report(Counts{})
+	if got.Events != 3 || got.MeasuredEvents != 1 {
+		t.Errorf("events %d, measured %d", got.Events, got.MeasuredEvents)
+	}
+	if want := (Quantiles{1, 1, 1, 1}); got.LagSeconds != want {
+		t.Errorf("lag %+v", got.LagSeconds)
+	}
+	// The span and the rate cover the whole run.
+	if got.SpanSeconds != 30 || got.EventsPerSecond != 0.1 {
+		t.Errorf("span %g s, %g events/s", got.SpanSeconds, got.EventsPerSecond)
+	}
+}
