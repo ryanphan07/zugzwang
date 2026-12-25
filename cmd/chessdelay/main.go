@@ -1,5 +1,7 @@
 // Command chessdelay runs D11's delay test on the owner's Chess.com account:
 // how long do finished games take to appear in the public API?
+//
+// Not used: the delay test was dropped on 2026-12-24 (docs/plan.md).
 package main
 
 import (
