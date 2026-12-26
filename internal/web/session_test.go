@@ -148,7 +148,7 @@ func TestSessionFollowState(t *testing.T) {
 	const (
 		connected  = "Connected to Lichess."
 		connecting = "Connecting to Lichess. This can take a minute."
-		full       = "Zugzwang can only follow a limited number of players at once, and every place is taken. You are on the waiting list. Games you finish before a place is free are not added."
+		full       = "Zugzwang can only follow a limited number of players at once, and every place is taken, so you are on the waiting list. If Zugzwang has followed you since you last turned following on, games you finish while waiting are added once a place is free. If not, games you finish before then are not added."
 	)
 	var state atomic.Int32
 	w := newWorld(t, "", func(o *Options) {

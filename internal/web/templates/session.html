@@ -3,7 +3,7 @@
 {{with .Data}}
 {{if .Connected}}<p class="quiet">Connected to Lichess.</p>
 {{else if .Connecting}}<p class="quiet">Connecting to Lichess. This can take a minute.</p>
-{{else if .Full}}<p>Zugzwang can only follow a limited number of players at once, and every place is taken. You are on the waiting list. Games you finish before a place is free are not added.</p>{{end}}
+{{else if .Full}}<p>Zugzwang can only follow a limited number of players at once, and every place is taken, so you are on the waiting list. If Zugzwang has followed you since you last turned following on, games you finish while waiting are added once a place is free. If not, games you finish before then are not added.</p>{{end}}
 {{if .Games}}<p><strong>{{.Actual}} from {{.Games}} {{.GameWord}}. Your ratings predicted {{.Predicted}}.</strong></p>
 {{if eq .Games 1}}<p>One game says almost nothing about how you are playing.</p>{{end}}
 {{if .RunOver}}<p>Your losing run is over.</p>{{end}}
