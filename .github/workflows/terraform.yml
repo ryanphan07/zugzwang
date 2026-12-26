@@ -321,3 +321,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - run: terraform apply -no-color tfplan
+      # While live_host_enabled is true: the run is green only if the site
+      # answers from outside. With the switch off the script does nothing.
+      - name: Check the live site
+        run: bash ../../scripts/live-after-apply.sh

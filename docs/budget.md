@@ -90,6 +90,28 @@ No new resource and no new price: the exploratory spread job runs on the same zz
 | --- | --- | --- | --- |
 | Holdout chain: one run-holdout parse and one analyze for 2026-11 | main | the Z2-S2 (zz-parse), Z2-S3b (zz-spark) and Z2-S4b (zz-engine) rows above | parse: about $4.1 at its 20 h cap; month job: under $3.36 at its 10 h cap; family and confirm: minutes each at $0.32025 an hour (METRICS.md "Discovery 2026-10: family job wall time"), at most $3.2025 each at the same cap; paid from credits. Lambda: $0, because the breaker stops engine/month=2026-11/ before 160,000 GB-s, and December's recorded engine total (METRICS.md "month_billed_gb_s_recorded after the sample") plus 160,000 stays under the 400,000 GB-s monthly allowance |
 
+## Created by Z3-S3o (infra/main host.tf, live_public.tf, live_backup.tf, live_monitoring.tf; live_host_enabled is true)
+These replace the earlier "One EC2 host" estimate of about $30 a month, which stays the line the total must not pass. A month is 730 hours. All prices read 2026-12-24 for us-east-2 from AWS's public price list files under https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/ (AmazonEC2 published 2026-12-24, AmazonVPC 2026-12-14, AmazonCloudWatch 2026-12-17, AmazonCloudFront 2026-12-18, AWSDataTransfer 2026-12-16, AmazonSNS 2026-12-15), except where a row says otherwise. Nothing here is measured.
+
+| Resource | Stack | Unit price | Estimate, a month |
+| --- | --- | --- | --- |
+| EC2 instance zz-live, t3.small, Linux, on demand; standard CPU credits, so no surplus-credit charge | main | $0.0208 an hour | 730 x $0.0208 = $15.18 |
+| Root volume, 30 GB gp3, baseline IOPS and throughput | main | $0.08 per GB-month | $2.40 |
+| Data volume zz-live-data, 20 GB gp3; billed while the instance is stopped too | main | $0.08 per GB-month | $1.60 |
+| Public IPv4 address on the instance | main | $0.005 an hour | 730 x $0.005 = $3.65 |
+| CloudWatch Logs /zz/live, 14-day retention | main | $0.50 per GB ingested; $0.03 per GB-month stored | at most $0.53 if the services log 1 GB (an assumption) |
+| CloudFront requests and data out to visitors | main | first 10,000,000 requests and 1,024 GB a month free; then $0.0100 to $0.0120 per 10,000 HTTPS requests and $0.085 per GB (US and Europe) | $0 inside the free amounts |
+| CloudFront VPC origin, data between the host and CloudFront, certificate (only with live_domain), origin request policy | main | $0 (VPC origin and certificate from AWS's announcement and pricing pages; no price list row) | $0 |
+| S3 bucket zz-backup-*, at most 8 dumps (7 days, plus the time until S3 removes one) | main | $0.023 per GB-month (the S3 rate above, read 2026-12-01, not re-read for Ohio) | at an assumed 1 GB a dump: $0.19 |
+| S3 PUTs for the backup, 2 a day | main | $0.005 per 1,000 (read 2026-12-01) | $0.01 at most |
+| EventBridge Scheduler zz-live-backup, one start a day (https://aws.amazon.com/eventbridge/pricing/) | main | first 14,000,000 invocations a month free | $0 |
+| CloudWatch alarm zz-live-host-gone, standard | main | $0.10 per alarm metric a month | $0.10 |
+| SNS topic zz-live-alarms, its publishes and email | main | first 1,000,000 publishes and 1,000 emails a month free | $0 |
+| ECS services, task definitions, IAM roles, instance profile, security group, Session Manager | main | free (no price list checked); tasks run on the host's own price | $0 |
+| Total while on | | | $15.18 + $2.40 + $1.60 + $3.65 + $0.53 + $0.19 + $0.01 + $0.10 = $23.66, inside the $30 line |
+
+Not in the total: the final snapshot of the data volume, only after Terraform deletes the volume and until someone deletes the snapshot (at most 20 x $0.05 = $1.00 a month); data the host itself sends to the internet (calls to Lichess and AWS; that price was not read).
+
 ## Live host (infra/main host.tf), not created while live_host_enabled is false
 Prices read 2026-12-24 from AWS's public price list files for us-east-2: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/us-east-2/index.csv (published 2026-12-24T01:39:42Z), https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-east-2/index.csv (published 2026-12-14T17:14:13Z) and https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/us-east-2/index.csv (published 2026-12-17T17:17:58Z). A month is 730 hours.
 | Resource | Stack | Unit price | Estimate |
