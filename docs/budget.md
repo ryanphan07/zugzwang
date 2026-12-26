@@ -127,6 +127,16 @@ S3 prices are the ones already in docs/budget.md (read 2026-12-01, not re-read f
 | Task zz-live-backup on the live host; IAM roles; logs in /zz/live | main | the host's own price; IAM free; logs inside the /zz/live row | $0 |
 | Download of one dump for a restore | main | inside AWS's 100 GB a month free (not re-read) | $0 |
 
+## Monitoring (infra/main live_monitoring.tf), not created while live_host_enabled is false
+Prices read 2026-12-24 from AWS's public price list files for us-east-2: https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/current/us-east-2/index.csv (published 2026-12-17T17:17:58Z) and https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonSNS/current/us-east-2/index.csv (published 2026-12-15T16:41:32Z).
+| Resource | Stack | Unit price | Estimate |
+| --- | --- | --- | --- |
+| CloudWatch alarm zz-live-host-gone, standard (USE2-CW:AlarmMonitorUsage) | main | $0.10 per alarm metric a month | at most $0.10 a month |
+| SNS email from zz-live-alarms (USE2-DeliveryAttempts-SMTP) | main | first 1,000 a month free, then $2.00 per 100,000 | $0 |
+| SNS publishes (USE2-Requests-Tier1) | main | first 1,000,000 a month free | $0 |
+| Four tasks on the live host; role zz-live-alerts; logs in /zz/live; Prometheus's data on zz-live-data | main | the host's and the volume's own price; IAM free; logs inside the /zz/live row | $0 |
+| Total while on | | | at most $0.10 a month |
+
 ## Not yet created (rough estimates)
 | Resource | Phase | Estimate |
 | --- | --- | --- |

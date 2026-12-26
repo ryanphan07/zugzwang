@@ -223,3 +223,15 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go context deadlines, AES-GCM open failure handling, ascending Lichess export with a follow mark, tests with a paced fake Lichess and locked Postgres tables.
 **Measured:** none.
 **Unverified:** fake Lichess and local Postgres and Kafka only.
+
+## 2026-12-24 — z4-s04-result-chart
+**Built:** One chart of the four main results against the floor set in advance, in the README and on /findings.
+**How:** Go (standard library), SVG generated from METRICS.md rows, a golden test against the committed file.
+**Measured:** none
+**Unverified:** The chart on GitHub and on a real phone.
+
+## 2026-12-25 — z3-s03r-signups-and-metrics
+**Built:** The main binary prints the sign-up counts, and the tracker reports messages from players who deleted their data.
+**How:** Go, pgx, PostgreSQL, a Prometheus counter.
+**Measured:** none.
+**Unverified:** Neither has run on the live host.
