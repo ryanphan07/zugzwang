@@ -795,3 +795,45 @@ Decision: when the stored token is refused (401, 403) or cannot be opened, the f
 Alternative: a database column for the reason; deleting the token row; opening the token in the page handler, which covers only the wrong-key case; cutting the catch-up into slices of 300 as imports do.
 Why: no schema change, and a new sign-in seals to different bytes, so the request ends by itself. Newest first, keeping a part would move the mark past older games for good.
 Tradeoff: after a restart the page shows only that following is off until it is turned on again and fails again. A long catch-up still holds the site's one request slot for up to 10 minutes per part.
+
+## D125 — 2026-12-24 — Monitoring on the live host: four more services, configured from files passed as environment variables
+Decision: infra/main/live_monitoring.tf runs zz-live-prometheus, zz-live-grafana, zz-live-alertmanager and zz-live-node-exporter behind `live_host_enabled`, each an ECS service of one task on the host's network, listening on 127.0.0.1 only. The files of monitoring/ are read by Terraform into environment variables, and each container writes them to /tmp before it starts its program. Prometheus keeps 7 days and at most 850 MB under /data/prometheus. Grafana is 12.4.18, serves anonymous read-only visitors and has no login and no admin account; it is opened through a Session Manager port forward. Grafana's database is not kept: everything it shows is provisioned. node_exporter runs the CPU, memory, filesystem and textfile collectors and is shown two empty directories, one on each disk, not the host's root. The soft memory limits of everything on the host, the backup task included, stay under 1500 MiB, and a Terraform test adds them up.
+Alternative: images of our own with the files inside; files written by the host's user data (a change would replace the machine); SSM parameters read at start (4 KB each in the free tier); Grafana 13; a Grafana password in SSM; node_exporter with the host's root mounted; the CloudWatch agent with CloudWatch dashboards.
+Why: a changed rule or panel is a new task definition and a restart, with no new image or repository. The largest task definition is Grafana's, under 10 KB of the 64 KB allowed. Grafana 13 starts a program for each of its 16 built-in data sources: under 192 MiB it was still not listening after 8 minutes. Two empty directories give the same disk numbers as the whole root without showing any file.
+Tradeoff: the files are limited by the 64 KB of a task definition. Any process on the host can read the dashboard and post to Alertmanager. The 12.4 line will stop getting fixes before 13 does.
+
+## D126 — 2026-12-24 — Alarms by email: Alertmanager to SNS, and one CloudWatch alarm outside the host
+Decision: Alertmanager publishes to the SNS topic zz-live-alarms with the task role zz-live-alerts, which may only publish to that topic. The topic has one email subscription, to `var.alarm_email` (the budget alarms' address). The CloudWatch alarm zz-live-host-gone watches the instance's StatusCheckFailed for 5 minutes, counts missing data as failed, and uses the same topic. Alertmanager is a service of its own so that no other container gets the role.
+Alternative: SES or SMTP from Alertmanager (a password to keep); Grafana's alerting (more memory, and rules that are not unit-tested); Alertmanager inside Prometheus's task (Prometheus would get the role too).
+Why: no new secret, and the rules stay in files that promtool tests. A dead host cannot send mail, so one alarm has to live outside it.
+Tradeoff: nothing watches Prometheus or Alertmanager themselves: if either stops, the host sends nothing and no mail says so.
+
+## D127 — 2026-12-24 — The last backup's time reaches Prometheus as a file that node_exporter reads
+Decision: after both objects are in S3, `zugzwang backup-upload` writes `zugzwang_backup_last_success_timestamp_seconds` to ZZ_BACKUP_METRICS_DIR (/data/metrics on the host). NoBackup fires when that time is over 26 hours old, NoBackupRecorded when there has been none for 26 hours.
+Alternative: a CloudWatch custom metric and alarm (a monthly price and one more permission); the site listing the bucket (a read permission on backups); a row in Postgres (the upload has no database access).
+Why: no new permission, and the file survives a replaced host because it is on the data disk.
+Tradeoff: a success is recorded by the program that succeeded; nothing reads the object back. The backup task now mounts one directory of the host.
+
+## D128 — 2026-12-24 — The site's metrics: hand-written, on a listener of its own, with closed label sets
+Decision: `serve -metrics-port p` serves /metrics on 127.0.0.1 only (9102 on the host); the public handler has no such route. Request counts and durations are labelled by the ServeMux pattern that matched (or "other") and by status. Also: sign-ins started and finished, imports waiting, running, failed and idle seconds, open Lichess streams, the database pool, and the number of accounts. No pprof.
+Alternative: a route on the site's own port behind a check; the Prometheus client library.
+Why: a route that does not exist on the public port cannot be opened by a mistake in a check. A pattern is one of a fixed set of strings, so no path, name or ID can become a label. As D94, a page of text needs no library.
+Tradeoff: the counts restart at 0 with the site. The first request of a new page-and-status pair is not seen by rate().
+
+## D129 — 2026-12-24 — Going live: a script Ryan runs, which accepts only the expected bootstrap plan
+Decision: scripts/live-prepare.sh (make live-prepare PROFILE=name), for Ryan's terminal only, checks main, applies infra/bootstrap only if every planned change is in infra/bootstrap/expected-live-changes.txt and Ryan types yes, writes the token key and database password over Terraform's placeholders through stdin, and runs `gh pr ready` on the open pull request from z3-s03o-switch-on. Done steps are skipped. scripts/live-check.sh looks at the site from outside. scripts/live-rebuild-check.sh starts the live containers from the definitions in Terraform's mocked test plan. docs/runbook.md covers what comes after.
+Alternative: commands to copy from the pending notes; a GitHub workflow that writes the secrets; comparing the plan's text; definitions retyped into a compose file.
+Why: the commands were spread over several files and their order matters. A workflow would need a role that can write secrets. The JSON plan names every address and action exactly. A second copy of the container settings would drift.
+Tradeoff: the plan check compares addresses and actions, not the contents of the two policies; those are whatever is on main. A subset of the expected changes is accepted, so a partly applied bootstrap can finish. live-rebuild-check depends on the shape of `terraform test -verbose -json`.
+
+## D130 — 2026-12-24 — The results chart is generated from METRICS.md and put inline in /findings
+Decision: `go run ./cmd/findingschart` (logic in internal/findingschart, standard library) writes docs/img/findings.svg from the four H1/H2 rows of METRICS.md and the floor stated in docs/findings.md; a test fails when the committed file differs. It refuses a missing or repeated row and any interval not wholly between minus the floor and zero, because the picture's words would then be wrong. README.md and docs/findings.md show the file; /findings puts the same SVG inline where the document names it. docs/img/findings.svg is now an input of the parser and engine images.
+Alternative: rounded values from findings.md; a plotting library; a new /static route with `img-src 'self'`.
+Why: exact values, no new dependency, no new route or policy change.
+Tradeoff: a corrected result needs a new METRICS.md row name or a change to this code; the SVG may use no style, or the page's policy would block it.
+
+## D131 — 2026-12-25 — The live host reads the sign-up counts with `zugzwang signups`
+Decision: the main binary gets a `signups` command that prints what `go run ./cmd/signups` prints; both call store.PrintSignups. It loads .env like the other commands, but takes ZZ_DATABASE_URL as set and never falls back to the local database, and it never migrates. Adds to D108, which still holds for cmd/signups (environment only). The tracker also reports D109's `gone`: in its closing lines, and as zugzwang_tracker_departed_total.
+Alternative: build a second binary into the image; use Config.DatabaseURL with its local default; a fourth-plus label on zugzwang_tracker_outcomes_total.
+Why: the image holds one binary. A default address would let an unset variable read the wrong database without saying so. A player leaving is not an outcome of a game, and a separate series keeps it apart from rejected messages.
+Tradeoff: on a laptop the new command reads .env, so it reads whatever database .env names.
