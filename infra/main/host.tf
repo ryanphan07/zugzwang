@@ -1,17 +1,17 @@
 # The live host (D7): one EC2 machine in the ECS cluster zz for Kafka, Postgres,
 # monitoring and the Go services. Everything here is behind live_host_enabled,
-# which is off, so this file creates nothing until it is switched on. What runs
-# on the machine is in live_services.tf, and its public address in live_public.tf.
+# which is on. What runs on the machine is in live_services.tf, and its public
+# address in live_public.tf.
 #
 # Costs while on (docs/budget.md): the instance, two gp3 volumes, one public
-# IPv4 address and logs. The switch stays off until those rows are there.
+# IPv4 address and logs.
 #
 # Needs infra/bootstrap applied first (its README, "Before the live host").
 
 variable "live_host_enabled" {
   description = "Create the live EC2 host, its disks, role and security group (D7). Setting it true starts hourly costs: the instance, a public IPv4 address and two EBS volumes. docs/budget.md must list them first."
   type        = bool
-  default     = false
+  default     = true
 }
 
 output "live_host_instance_id" {

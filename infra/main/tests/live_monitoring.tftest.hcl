@@ -81,9 +81,12 @@ variables {
   spark_image_tag  = "0000000000000000000000000000000000000000"
 }
 
-# live_host_enabled is not set here, so this also tests its default.
 run "off_creates_nothing" {
   command = plan
+
+  variables {
+    live_host_enabled = false
+  }
 
   assert {
     condition     = length(aws_ecs_service.monitoring) == 0 && length(aws_ecs_task_definition.monitoring) == 0
