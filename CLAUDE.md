@@ -42,6 +42,7 @@ make lint            # gofmt check + go vet + .github/scripts/holdout-test.sh (i
 make test            # go test -race ./...
 make check           # lint, test, spark-check; the gate before every commit (needs Docker, with host networking for internal/backup's tests); starts compose Postgres and Kafka for the database and stream tests, which plain make test skips
 make serve           # the site on ZZ_LISTEN with compose Postgres and Kafka (D78-D80); also sends followed players' finished Lichess games to Kafka (D84, D103); needs ZZ_TOKEN_KEY, ZZ_CONTACT_EMAIL, ZZ_PLAYER_SALT; Ryan signs in, a session never does
+zugzwang serve -metrics-port p   # also the site's metrics on 127.0.0.1 (D128)
 make stream-up       # starts compose Kafka and Postgres
 make tracker         # stream-up and build, then zugzwang tracker: scores games from the Kafka topic into Postgres until Ctrl-C
 zugzwang replay-games -in <parquet dir> -user <Lichess ID> [-site lichess|chesscom]   # sends a signed-in player's own games to the topic
@@ -49,7 +50,9 @@ zugzwang loadgen -out <dir> -players n -games n -seed n   # synthetic players' g
 zugzwang replay -in <loadgen dir> -rate n -duration d -out <dir>   # replays them into a tracker it starts; 0 is as fast as possible; removes its database's users
 make load-smoke      # a short replay in its own database, only to show that the tool works; leaves Postgres and Kafka running
 ZZ_DATABASE_URL=... go run ./cmd/signups   # first sign-ins per UTC day and in total, accounts and following now; environment only, never migrates (D108)
+zugzwang signups   # what go run ./cmd/signups prints; reads ZZ_DATABASE_URL (.env too), never migrates; the image's way on the live host (D131)
 make tilt-golden     # rewrite testdata/golden/tilt_sessions.json from sessions.py (D80); go test ./internal/tilt -update rewrites only its inputs, without Spark
+go run ./cmd/findingschart   # rewrites docs/img/findings.svg from METRICS.md and docs/findings.md (D130)
 make sample MONTH=YYYY-MM [DAYS=3]     # first n days of a Lichess monthly file into data/raw/ (needs ZZ_CONTACT_EMAIL); refuses the holdout month (D23)
 make parse IN=<pgn|pgn.zst> OUT=<dir>   # one Parquet row per player-game; replaces OUT's part files (needs ZZ_PLAYER_SALT); fails on >1% parse errors (D27)
 make spark-check     # build the Spark image (Glue 6.1's Spark and Python, D51); ruff and pytest in it
@@ -66,6 +69,10 @@ zugzwang engine-run -mode check|probe|sample -month YYYY-MM -bucket <zz-data-*> 
 gh workflow run run-engine.yml -f mode=check|probe|sample -f month=YYYY-MM   # Ryan approves aws-apply; a rerun resumes from the S3 shards
 cd infra/main && terraform init -backend=false -lockfile=readonly && terraform test   # the live host's switch and settings with mocked providers, no credentials (D104); CI runs it in terraform.yml's check job; `terraform test` also runs in infra/bootstrap
 make play-check      # starts serve and tracker, watches three real games go through and stops what it started (Ryan only: he signs in and plays) (D112)
+bash monitoring/check.sh   # promtool on Prometheus's config, the alarms and their tests, amtool on Alertmanager's config (needs Docker; CI runs it)
+make live-prepare PROFILE=<name> [DRY_RUN=1]   # Ryan's terminal only, never a session's (D129)
+make live-check URL=https://<address>   # looks at the live site; signs nobody in
+make live-rebuild-check   # the live containers and a restore from a copy of the repo, no AWS
 make restore-drill   # invented players, dumped as the backup task dumps them, restored into a second compose database and compared (CI runs it in the Go job)
 scripts/restore.sh <file.dump | s3://bucket/db/name.dump>   # restores a backup into the userless database ZZ_DATABASE_URL names (docs/live-host.md)
 bash loadtest/both/run.sh   # the combined load test (docs/load-test.md); run it through the load workflow (load.yml), not on the laptop

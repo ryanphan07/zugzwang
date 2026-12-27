@@ -152,6 +152,10 @@ sudo docker exec $(sudo docker ps -qf label=com.amazonaws.ecs.container-name=pos
 ```
 Nothing watches Prometheus or Alertmanager themselves: if the dashboard is dead, no mail says so.
 
+- To see that mail arrives: `aws sns publish --region us-east-2 --topic-arn arn:aws:sns:us-east-2:$(aws sts get-caller-identity --query Account --output text):zz-live-alarms --subject test --message test`
+- To silence an alarm during planned work, forward 9095 and use Alertmanager's page.
+- The first apply may send one zz-live-host-gone alarm and its OK, before the new instance has reported.
+
 ## Switch it off
 
 **For a night.** Saves the machine and its public address ($0.0258 an hour together); the disks are still billed. The site shows an error page, one host-gone alarm arrives, and no backup runs.
@@ -174,7 +178,7 @@ aws ec2 delete-snapshot --snapshot-id <id>
 
 ## What it costs
 
-Estimates from AWS's list prices, not measured; the rows are in `docs/budget.md`, or in `docs/pending/` until folded in.
+Estimates from AWS's list prices, not measured; the rows are in `docs/budget.md`.
 
 | While on | A month |
 | --- | --- |
