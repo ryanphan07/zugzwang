@@ -74,6 +74,14 @@ func (c *Client) GetAccept(ctx context.Context, url, accept string) (*http.Respo
 	return c.do(ctx, url, http.Header{"Accept": {accept}}, http.StatusOK)
 }
 
+// GetAuthorized is GetAccept with a player's OAuth token, for a request that
+// Lichess serves faster to a signed-in caller. No error holds the token: they
+// name the URL and the status only, and net/http leaves an Authorization value
+// out of its own.
+func (c *Client) GetAuthorized(ctx context.Context, url, accept, token string) (*http.Response, error) {
+	return c.do(ctx, url, http.Header{"Accept": {accept}, "Authorization": {"Bearer " + token}}, http.StatusOK)
+}
+
 // GetRange returns bytes [start, end] of url (both inclusive) as a 206 response.
 // A server that ignores the range and answers 200 is refused, so a range request
 // can never turn into a full download. The caller must close the body.

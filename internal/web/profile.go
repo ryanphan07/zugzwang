@@ -107,7 +107,14 @@ func signed(v float64) string {
 func progress(s importer.Status) string {
 	switch s.State {
 	case importer.Queued:
-		return "Your import is waiting for its turn."
+		const waiting = "Your import is waiting for its turn."
+		switch s.Ahead {
+		case 0:
+			return waiting
+		case 1:
+			return waiting + " 1 player is ahead of you."
+		}
+		return fmt.Sprintf("%s %d players are ahead of you.", waiting, s.Ahead)
 	case importer.Running:
 		if s.Bytes > 0 {
 			return fmt.Sprintf("%s (%.1f MB downloaded so far).", s.Step, float64(s.Bytes)/1e6)
