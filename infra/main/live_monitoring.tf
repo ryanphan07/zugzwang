@@ -65,7 +65,7 @@ locals {
             printf '%s\n' "$ZZ_RULES_YML" >/tmp/rules.yml
             exec /bin/prometheus --config.file=/tmp/prometheus.yml \
               --storage.tsdb.path=/prometheus \
-              --storage.tsdb.retention.time=7d --storage.tsdb.retention.size=850MB \
+              --storage.tsdb.retention.time=30d --storage.tsdb.retention.size=850MB \
               --web.listen-address=127.0.0.1:9090
           EOT
           ]

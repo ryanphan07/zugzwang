@@ -1,0 +1,26 @@
+name: uptime
+
+# Looks at the live site from outside the host, once an hour. Two failed tries
+# make a red run, and GitHub mails the person who last changed the schedule.
+# GitHub starts scheduled runs late and sometimes skips one, so this is not a
+# continuous measurement. Disable it while the site is switched off
+# (docs/runbook.md, "Switch it off"). Change LIVE_URL if the site moves to a
+# domain.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LIVE_URL: https://d24gjcttqudwez.cloudfront.net
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/live-uptime.sh "$LIVE_URL"

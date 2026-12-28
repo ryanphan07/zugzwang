@@ -5,7 +5,7 @@ For Ryan's own terminal; a session never runs these. Run from the repository roo
 export AWS_PROFILE=<your admin profile> AWS_REGION=us-east-2
 ID=$(aws ec2 describe-instances --filters Name=tag:Name,Values=zz-live Name=instance-state-name,Values=running,stopped --query 'Reservations[].Instances[].InstanceId' --output text)
 ```
-Needed once: Terraform 1.17.2, the AWS CLI with its [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), `gh` signed in, Docker, Go. Nothing here has run against AWS yet; `make live-rebuild-check` shows what can be shown without it.
+Needed once: Terraform 1.17.2, the AWS CLI with its [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html), `gh` signed in, Docker, Go. The go-live run worked on 2026-12-27; the other commands here have not been tried on AWS. `make live-rebuild-check` shows what can be shown without AWS.
 
 ## Go live
 
@@ -137,12 +137,13 @@ aws logs tail /zz/live --since 6h --log-stream-name-prefix live/site | grep -Ei 
 
 ## Alarms
 
-Each comes by email from `zz-live-alarms`.
+Each comes by email from `zz-live-alarms`, except a failed `uptime` run, which GitHub mails.
 
 | Alarm | Means | Do first |
 | --- | --- | --- |
 | zz-live-host-gone | the machine fails its check or is silent | EC2 console: instance state and status checks; reboot it |
 | SiteDown | Prometheus cannot reach the site | read the `live/site` log |
+| failed `uptime` run | from outside, the site did not answer on two tries | read the run (`gh run list --workflow uptime.yml`), then the SiteDown row |
 | SiteErrors | over 5 % of requests fail | dashboard for the page, then `level=ERROR` in the site log |
 | ImportsStuck | no import progress for 15 minutes | search the site log for `import`; a restart queues them again |
 | TrackerDown | Prometheus cannot reach the tracker | read the `live/tracker` log |
@@ -161,11 +162,15 @@ sudo docker exec $(sudo docker ps -qf label=com.amazonaws.ecs.container-name=pos
 ```
 Nothing watches Prometheus or Alertmanager themselves: if the dashboard is dead, no mail says so.
 
+The `uptime` workflow looks at the site from outside about once an hour. GitHub starts scheduled runs late and sometimes skips one, so it is not a continuous measurement: a short outage between two runs goes unseen. GitHub turns a public repository's schedules off after 60 days without activity; `gh workflow enable uptime.yml` turns it on again.
+
 - To see that mail arrives: `aws sns publish --region us-east-2 --topic-arn arn:aws:sns:us-east-2:$(aws sts get-caller-identity --query Account --output text):zz-live-alarms --subject test --message test`
 - To silence an alarm during planned work, forward 9095 and use Alertmanager's page.
 - The first apply may send one zz-live-host-gone alarm and its OK, before the new instance has reported.
 
 ## Switch it off
+
+Run `gh workflow disable uptime.yml` first, or each hourly check fails and mails you. After starting again, run `gh workflow enable uptime.yml`.
 
 **For a night.** Saves the machine and its public address ($0.0258 an hour together); the disks are still billed. The site shows an error page, one host-gone alarm arrives, and no backup runs.
 ```
