@@ -29,6 +29,15 @@ func (s *Store) Followed(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
+// FollowingCount is the number of users who have following turned on.
+func (s *Store) FollowingCount(ctx context.Context) (int64, error) {
+	var n int64
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE following`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count followed users: %w", err)
+	}
+	return n, nil
+}
+
 // Following reports whether the user still exists and has following turned on.
 func (s *Store) Following(ctx context.Context, userID string) (bool, error) {
 	var ok bool

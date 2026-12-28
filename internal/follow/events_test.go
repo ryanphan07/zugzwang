@@ -27,15 +27,19 @@ func TestReadEvents(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out := make(chan string, 1)
+			out := make(chan finished, 1)
+			before := time.Now()
 			err := readEvents(context.Background(), func() {}, strings.NewReader(tt.line+"\n"), time.Minute, out)
 			if !errors.Is(err, io.EOF) {
 				t.Fatalf("err = %v", err)
 			}
 			close(out)
 			var got, want []string
-			for id := range out {
-				got = append(got, id)
+			for g := range out {
+				if g.arrived.Before(before) || g.arrived.After(time.Now()) {
+					t.Errorf("arrived = %v, not while the stream was read", g.arrived)
+				}
+				got = append(got, g.id)
 			}
 			if tt.want != "" {
 				want = []string{tt.want}
@@ -52,7 +56,7 @@ func TestReadEventsStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	line := `{"type":"gameFinish","game":{"gameId":"iCy8DD3K"}}` + "\n"
-	if err := readEvents(ctx, cancel, strings.NewReader(line), time.Minute, make(chan string)); !errors.Is(err, context.Canceled) {
+	if err := readEvents(ctx, cancel, strings.NewReader(line), time.Minute, make(chan finished)); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v", err)
 	}
 }

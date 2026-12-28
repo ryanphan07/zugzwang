@@ -20,8 +20,14 @@ func TestFollowFlagAndMark(t *testing.T) {
 	if ids, err := s.Followed(ctx); err != nil || len(ids) != 0 {
 		t.Fatalf("followed after sign-in = %v, %v; following must be off by default", ids, err)
 	}
+	if n, err := s.FollowingCount(ctx); err != nil || n != 0 {
+		t.Fatalf("FollowingCount after sign-in = %d, %v", n, err)
+	}
 	if _, err := db.Exec(ctx, `UPDATE users SET following = true`); err != nil {
 		t.Fatal(err)
+	}
+	if n, err := s.FollowingCount(ctx); err != nil || n != 2 {
+		t.Fatalf("FollowingCount = %d, %v; want 2", n, err)
 	}
 
 	// A token the player has since replaced turns nothing off.

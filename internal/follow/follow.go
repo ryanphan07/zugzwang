@@ -56,6 +56,7 @@ type Options struct {
 	Sleep        func(context.Context, time.Duration) error // the wait before a reconnect
 	Now          func() time.Time
 	Logger       *slog.Logger
+	Metrics      *Metrics // nil counts nothing
 }
 
 // State is how a player who wants following stands right now.

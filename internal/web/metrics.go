@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ryanphan07/zugzwang/internal/follow"
 	"github.com/ryanphan07/zugzwang/internal/importer"
 	"github.com/ryanphan07/zugzwang/internal/store"
 )
@@ -93,7 +94,11 @@ func (m *Metrics) signInFinished() {
 type Gauges struct {
 	Imports importer.Stats
 	Streams int // open Lichess event streams
-	Pool    store.PoolStats
+	Follow  follow.Counts
+	// Following is the number of players with following on, nil when the
+	// database did not answer.
+	Following *int64
+	Pool      store.PoolStats
 	// Players is the number of accounts, nil when the database did not answer.
 	Players *int64
 }
@@ -161,6 +166,25 @@ func (m *Metrics) Write(w io.Writer, g Gauges) error {
 	value("zugzwang_site_imports_failed_total", "counter", "Imports of one site that ended in an error.", float64(g.Imports.Failed))
 	value("zugzwang_site_import_idle_seconds", "gauge", "Seconds since an import last made progress; 0 with none waiting or running.", g.Imports.Idle.Seconds())
 	value("zugzwang_site_lichess_streams", "gauge", "Open Lichess event streams.", float64(g.Streams))
+
+	const send = "zugzwang_site_game_send_seconds"
+	metric(send, "histogram", "Time from Lichess's game finished event to the game being in Kafka.")
+	var within int64
+	for i, bound := range follow.SendBounds {
+		within += g.Follow.Buckets[i]
+		line("%s_bucket{le=%q} %d", send, strconv.FormatFloat(bound, 'g', -1, 64), within)
+	}
+	line("%s_bucket{le=\"+Inf\"} %d", send, g.Follow.Events)
+	line("%s_sum %g", send, g.Follow.Seconds)
+	line("%s_count %d", send, g.Follow.Events)
+	const sentGames = "zugzwang_site_games_sent_total"
+	metric(sentGames, "counter", "Followed players' games sent to Kafka, after an event or while catching up.")
+	line("%s{how=\"event\"} %d", sentGames, g.Follow.Events)
+	line("%s{how=\"catchup\"} %d", sentGames, g.Follow.CatchUp)
+	value("zugzwang_site_follow_interruptions_total", "counter", "Connections to follow a player that were given up and tried again.", float64(g.Follow.Interruptions))
+	if g.Following != nil {
+		value("zugzwang_site_players_following", "gauge", "Players with following turned on.", float64(*g.Following))
+	}
 
 	const conns = "zugzwang_site_db_connections"
 	metric(conns, "gauge", "Database pool connections by state.")

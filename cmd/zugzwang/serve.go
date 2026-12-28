@@ -128,18 +128,21 @@ func runServe(ctx context.Context, args []string) (err error) {
 	return nil
 }
 
-// scrapeWait bounds the one query of a scrape, so a stalled database still lets
+// scrapeWait bounds the queries of a scrape, so a stalled database still lets
 // the other numbers through.
 const scrapeWait = 2 * time.Second
 
 // siteGauges reads what the metrics page says besides the request counts.
 func siteGauges(db *store.Store, im *importer.Importer, follower *siteFollower) func(*http.Request) web.Gauges {
 	return func(r *http.Request) web.Gauges {
-		g := web.Gauges{Imports: im.Stats(), Streams: follower.Open(), Pool: db.PoolStats()}
+		g := web.Gauges{Imports: im.Stats(), Streams: follower.Open(), Follow: follower.Counts(), Pool: db.PoolStats()}
 		ctx, cancel := context.WithTimeout(r.Context(), scrapeWait)
 		defer cancel()
 		if n, err := db.Accounts(ctx); err == nil {
 			g.Players = &n
+		}
+		if n, err := db.FollowingCount(ctx); err == nil {
+			g.Following = &n
 		}
 		return g
 	}

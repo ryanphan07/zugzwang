@@ -56,6 +56,14 @@ groups:
           summary: An import is waiting or running and none has made progress for 15 minutes.
           first_look: Search the site's log for "import", then see whether Lichess answers. A restart of the site queues the imports again.
 
+      # Kafka away, Lichess refusing every connection, or a follower that died.
+      - alert: NobodyFollowed
+        expr: zugzwang_site_players_following > 0 and zugzwang_site_lichess_streams == 0
+        for: 10m
+        annotations:
+          summary: Players want to be followed and no connection to Lichess has been open for 10 minutes.
+          first_look: Search the site's log for "follow interrupted" and "follower not running", which name the error being retried.
+
   - name: host
     rules:
       # NoBackup: the last backup is old. NoBackupRecorded: there has never been

@@ -22,7 +22,9 @@ const (
 // site's one request slot (D2). Kafka being away stops only the follower.
 type siteFollower struct {
 	brokers []string
-	opts    follow.Options // everything but the Producer, which each attempt makes
+	opts    follow.Options // everything but the Producer and Metrics, which once sets
+
+	metrics follow.Metrics // for the life of the process, over every Follower
 
 	current atomic.Pointer[follow.Follower] // nil until Kafka first answers
 }
@@ -49,6 +51,9 @@ func (s *siteFollower) Open() int {
 	return 0
 }
 
+// Counts is what every Follower of this process has counted.
+func (s *siteFollower) Counts() follow.Counts { return s.metrics.Counts() }
+
 // run follows players until ctx ends, and starts again after an error.
 func (s *siteFollower) run(ctx context.Context) {
 	for wait := minFollowWait; ; wait = min(2*wait, maxFollowWait) {
@@ -73,6 +78,7 @@ func (s *siteFollower) once(ctx context.Context) error {
 	defer producer.Close() // after Run, which waits for every player
 	opts := s.opts
 	opts.Producer = producer
+	opts.Metrics = &s.metrics
 	f := follow.New(opts)
 	s.current.Store(f)
 	slog.Info("follower started", "limit", opts.Max)

@@ -661,3 +661,54 @@ tests:
       - eval_time: 8m
         alertname: HostNumbersMissing
         exp_alerts: []
+
+  - name: 'players to follow and no stream fires NobodyFollowed'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_players_following{job="site", instance="127.0.0.1:9102"}'
+        values: '2x80'
+      - series: 'zugzwang_site_lichess_streams{job="site", instance="127.0.0.1:9102"}'
+        values: '0x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NobodyFollowed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: NobodyFollowed
+        exp_alerts:
+          - exp_labels:
+              job: 'site'
+              instance: '127.0.0.1:9102'
+            exp_annotations:
+              summary: 'Players want to be followed and no connection to Lichess has been open for 10 minutes.'
+              first_look: 'Search the site''s log for "follow interrupted" and "follower not running", which name the error being retried.'
+
+  - name: 'nobody following does not'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_players_following{job="site", instance="127.0.0.1:9102"}'
+        values: '0x80'
+      - series: 'zugzwang_site_lichess_streams{job="site", instance="127.0.0.1:9102"}'
+        values: '0x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NobodyFollowed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: NobodyFollowed
+        exp_alerts: []
+
+  - name: 'one open stream does not'
+    interval: 15s
+    input_series:
+      - series: 'zugzwang_site_players_following{job="site", instance="127.0.0.1:9102"}'
+        values: '2x80'
+      - series: 'zugzwang_site_lichess_streams{job="site", instance="127.0.0.1:9102"}'
+        values: '1x80'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: NobodyFollowed
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: NobodyFollowed
+        exp_alerts: []

@@ -13,6 +13,12 @@ import (
 // into a URL and into logs, so nothing else is accepted.
 var gameID = regexp.MustCompile(`^[A-Za-z0-9]{8}$`)
 
+// finished is a game the event stream says has ended.
+type finished struct {
+	id      string
+	arrived time.Time // when the event was read; Lichess's event has no end time
+}
+
 // finishedGame returns the ID of the game a line of the event stream says has
 // ended and is worth fetching. A game still in progress (gameStart, D10), an
 // aborted one, a casual one and every other event give false.
@@ -39,11 +45,12 @@ func finishedGame(line []byte) (string, bool) {
 	return event.Game.GameID, true
 }
 
-// readEvents sends the ID of each finished game to out until the stream ends.
+// readEvents sends each finished game, with the time its event arrived, to out
+// until the stream ends.
 // Lichess sends an empty line every few seconds, so a silence of idle means the
 // connection is dead: cancel, which must end the request body, is then called.
 // Time spent waiting for out to have room does not count as silence.
-func readEvents(ctx context.Context, cancel context.CancelFunc, body io.Reader, idle time.Duration, out chan<- string) error {
+func readEvents(ctx context.Context, cancel context.CancelFunc, body io.Reader, idle time.Duration, out chan<- finished) error {
 	silence := time.AfterFunc(idle, cancel)
 	defer silence.Stop()
 	lines := bufio.NewScanner(body)
@@ -52,7 +59,7 @@ func readEvents(ctx context.Context, cancel context.CancelFunc, body io.Reader, 
 		silence.Stop()
 		if id, ok := finishedGame(lines.Bytes()); ok {
 			select {
-			case out <- id:
+			case out <- finished{id, time.Now()}:
 			case <-ctx.Done():
 				return ctx.Err()
 			}

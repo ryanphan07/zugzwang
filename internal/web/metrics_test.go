@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ryanphan07/zugzwang/internal/follow"
 	"github.com/ryanphan07/zugzwang/internal/importer"
 	"github.com/ryanphan07/zugzwang/internal/store"
 )
@@ -76,7 +77,9 @@ func TestMetricsText(t *testing.T) {
 	h := MetricsHandler(m, func(*http.Request) Gauges {
 		return Gauges{
 			Imports: importer.Stats{Waiting: 2, Running: 1, Failed: 3, Idle: 90 * time.Second},
-			Streams: 4, Pool: store.PoolStats{InUse: 5, Idle: 6, Max: 11, Waits: 8}, Players: &players,
+			Streams: 4, Following: &players,
+			Follow: follow.Counts{Buckets: [len(follow.SendBounds)]int64{0, 2, 1}, Seconds: 404.5, Events: 4, CatchUp: 9, Interruptions: 3},
+			Pool:   store.PoolStats{InUse: 5, Idle: 6, Max: 11, Waits: 8}, Players: &players,
 		}
 	})
 	status, text := scrape(t, h, "/metrics")
@@ -102,13 +105,36 @@ func TestMetricsText(t *testing.T) {
 		"zugzwang_site_db_connections_max 11",
 		"zugzwang_site_db_acquire_waits_total 8",
 		"zugzwang_site_players 7",
+		"zugzwang_site_players_following 7",
+		`zugzwang_site_game_send_seconds_bucket{le="0.5"} 0`,
+		`zugzwang_site_game_send_seconds_bucket{le="1"} 2`,
+		`zugzwang_site_game_send_seconds_bucket{le="2"} 3`,
+		`zugzwang_site_game_send_seconds_bucket{le="300"} 3`,
+		`zugzwang_site_game_send_seconds_bucket{le="+Inf"} 4`,
+		"zugzwang_site_game_send_seconds_sum 404.5",
+		"zugzwang_site_game_send_seconds_count 4",
+		`zugzwang_site_games_sent_total{how="event"} 4`,
+		`zugzwang_site_games_sent_total{how="catchup"} 9`,
+		"zugzwang_site_follow_interruptions_total 3",
 	} {
 		if !strings.Contains(text, want+"\n") {
 			t.Errorf("no line %q in:\n%s", want, text)
 		}
 	}
-	if _, text := scrape(t, MetricsHandler(m, func(*http.Request) Gauges { return Gauges{} }), "/metrics"); strings.Contains(text, "zugzwang_site_players") {
+	_, empty := scrape(t, MetricsHandler(NewMetrics(), func(*http.Request) Gauges { return Gauges{} }), "/metrics")
+	if strings.Contains(empty, "zugzwang_site_players") {
 		t.Error("an unknown number of players is shown")
+	}
+	for _, want := range []string{
+		`zugzwang_site_game_send_seconds_bucket{le="+Inf"} 0`,
+		"zugzwang_site_game_send_seconds_count 0",
+		`zugzwang_site_games_sent_total{how="event"} 0`,
+		`zugzwang_site_games_sent_total{how="catchup"} 0`,
+		"zugzwang_site_follow_interruptions_total 0",
+	} {
+		if !strings.Contains(empty, want+"\n") {
+			t.Errorf("no line %q with nothing counted", want)
+		}
 	}
 	if status, _ := scrape(t, h, "/debug/pprof/"); status != http.StatusNotFound {
 		t.Errorf("the metrics handler serves pprof: %d", status)
