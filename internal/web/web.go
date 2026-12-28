@@ -23,7 +23,7 @@ import (
 	"github.com/ryanphan07/zugzwang/internal/store"
 )
 
-//go:embed templates/*.html static/style.css
+//go:embed templates/*.html static/style.css static/favicon.svg static/preview.png
 var files embed.FS
 
 const (
@@ -67,6 +67,7 @@ type site struct {
 	pages    map[string]*template.Template
 	signIns  limiter
 	findings template.HTML // converted once, at start
+	example  exampleView   // built once, at start
 }
 
 // New returns the site's handler.
@@ -78,13 +79,16 @@ func New(o Options) (http.Handler, error) {
 		o.deleteWait = deleteWait
 	}
 	s := &site{Options: o, pages: map[string]*template.Template{}}
-	for _, name := range []string{"home", "profile", "session", "about", "findings", "message"} {
-		t, err := template.ParseFS(files, "templates/layout.html", "templates/"+name+".html")
+	// The layout's preview tags need a full address.
+	funcs := template.FuncMap{"baseURL": func() string { return o.BaseURL }}
+	for _, name := range []string{"home", "profile", "session", "about", "findings", "example", "message"} {
+		t, err := template.New(name).Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/"+name+".html")
 		if err != nil {
 			return nil, err
 		}
 		s.pages[name] = t
 	}
+	s.example = example()
 	var err error
 	if s.findings, err = findingsHTML(); err != nil {
 		return nil, fmt.Errorf("findings: %w", err)
@@ -94,6 +98,7 @@ func New(o Options) (http.Handler, error) {
 	mux.HandleFunc(healthRoute, s.health)
 	mux.HandleFunc("GET /about", s.about)
 	mux.HandleFunc("GET /findings", s.showFindings)
+	mux.HandleFunc("GET /example", s.showExample)
 	mux.HandleFunc("GET /profile", s.profile)
 	mux.HandleFunc("GET /session", s.session)
 	mux.HandleFunc("GET /auth/login", s.limited(s.login))
@@ -192,6 +197,15 @@ func (s *site) about(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, http.StatusOK, "about", page{Title: "About Zugzwang", SignedIn: user != ""})
+}
+
+func (s *site) showExample(w http.ResponseWriter, r *http.Request) {
+	user, err := s.user(r)
+	if err != nil {
+		s.broken(w, "read session", err)
+		return
+	}
+	s.render(w, http.StatusOK, "example", page{Title: "Zugzwang example", SignedIn: user != "", Data: s.example})
 }
 
 func (s *site) login(w http.ResponseWriter, r *http.Request) {
@@ -388,12 +402,12 @@ func (s *site) profile(w http.ResponseWriter, r *http.Request) {
 }
 
 // secured sets the headers every response carries. The policy allows this site's
-// own stylesheet and forms and nothing else: no scripts at all.
+// own stylesheet, images and forms and nothing else: no scripts at all.
 func (s *site) secured(next http.Handler) http.Handler {
 	https := strings.HasPrefix(s.BaseURL, "https://")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "same-origin") // the callback URL holds the code
 		if https {

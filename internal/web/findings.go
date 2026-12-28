@@ -32,6 +32,10 @@ func findingsLink(target string) string {
 // chartLine is the one line of the document that shows the chart.
 var chartLine = regexp.MustCompile(`(?m)^!\[[^\]]*\]\(img/findings\.svg\)$`)
 
+// monthCell is a table cell holding only a month, which a narrow screen would
+// otherwise break after its hyphen.
+var monthCell = regexp.MustCompile(`(<t[dh][^>]*>)(\d{4}-\d{2})(</t[dh]>)`)
+
 // findingsHTML converts the embedded document. The chart goes into the page
 // itself, so it needs no route of its own and no change to the content security
 // policy: it uses no style and loads nothing.
@@ -45,7 +49,7 @@ func findingsHTML() (template.HTML, error) {
 		if err != nil {
 			return "", err
 		}
-		parts[i] = out
+		parts[i] = monthCell.ReplaceAllString(out, `$1<span class="nowrap">$2</span>$3`)
 	}
 	// The converter escapes all text, and the document and chart are part of
 	// the build.

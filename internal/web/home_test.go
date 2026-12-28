@@ -19,6 +19,7 @@ var signedOutTexts = []string{
 	"Sign in with Lichess and see your results next to what your ratings predicted: after losing streaks, after quick rematches, and during tonight's session.",
 	signInLink,
 	"Free. No password: you sign in on lichess.org.",
+	`No Lichess account? <a href="/example">See an example</a>`,
 	"<h2>Example</h2>",
 	"0 from 3 games. Your ratings predicted 1.49.",
 	"Three losses in a row feel like tilt. The page also shows how often such a run happens by chance.",
@@ -52,7 +53,7 @@ func TestHomePageSignedOut(t *testing.T) {
 			t.Errorf("the sign-in button does not come before %q", later)
 		}
 	}
-	const csp = "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+	const csp = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 	if got := resp.Header.Get("Content-Security-Policy"); got != csp {
 		t.Errorf("Content-Security-Policy = %q", got)
 	}
@@ -60,8 +61,10 @@ func TestHomePageSignedOut(t *testing.T) {
 		t.Error("the page has no viewport tag")
 	}
 	// No script, no inline style, and nothing loaded from or linked to another site.
+	// The preview picture's tag is the one full address, and it is the site's own.
+	rest := strings.Replace(page, `<meta property="og:image" content="`+w.url+`/static/preview.png">`, "", 1)
 	for _, unwanted := range []string{"<script", "<style", "style=", `="http://`, `="https://`, `="//`} {
-		if strings.Contains(page, unwanted) {
+		if strings.Contains(rest, unwanted) {
 			t.Errorf("the page contains %q", unwanted)
 		}
 	}

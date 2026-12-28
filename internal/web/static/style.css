@@ -29,7 +29,7 @@ table { width: 100%; border-collapse: collapse; font-size: .9375rem; }
 th, td { padding: .4rem 1rem .4rem 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 400; vertical-align: top; }
 th:last-child, td:last-child { padding-right: 0; }
 thead th { color: var(--soft); font-size: .8125rem; }
-td.num { white-space: nowrap; }
+td.num, .nowrap { white-space: nowrap; }
 .chart { margin: 1.5rem 0; }
 .chart svg { display: block; max-width: 100%; height: auto; }
 code { font-size: .875em; overflow-wrap: anywhere; }

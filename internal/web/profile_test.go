@@ -15,7 +15,7 @@ import (
 // with the page on a narrow screen.
 func TestProfileSaysHowFarLosingRunsCanBeOff(t *testing.T) {
 	const start = `<p class="quiet">These numbers can hide a real drop`
-	templates := template.Must(template.ParseFS(files, "templates/layout.html", "templates/profile.html"))
+	templates := template.Must(template.New("profile").Funcs(template.FuncMap{"baseURL": func() string { return "" }}).ParseFS(files, "templates/layout.html", "templates/profile.html"))
 	cell := func(speed string, games int) tilt.Cell {
 		return tilt.Cell{SpeedClass: speed, Dimension: tilt.ByStreak, Band: "0", Games: games, Variance: 0.25}
 	}
