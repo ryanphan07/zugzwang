@@ -2,9 +2,17 @@
 
 Zugzwang tests whether chess players tilt, using Lichess's open game database, and shows players who sign in with Lichess how their own results change after losses.
 
+**Live site: <https://d24gjcttqudwez.cloudfront.net>**
+
 Zugzwang is not affiliated with Chess.com or Lichess.
 
-<!-- Once the site is live: its address and two screenshots go here. -->
+![The session page after three losses in a row, showing the actual score next to the score the ratings predicted](docs/img/session.png)
+
+*The session page for an invented player, from a local copy of the site.*
+
+![The profile page with a table of bullet results by the number of losses before each game](docs/img/profile.png)
+
+*The profile page for an invented player with made-up numbers, from a local copy of the site.*
 
 ## The finding
 Lichess players did score slightly below their own usual level after a losing run or a very fast requeue, in the discovery month and again in the held-back month, but by less than the smallest effect fixed in advance as mattering. No kind of loss was confirmed to make the next game worse or better. The method has a known bias of about that size, so this does not show that tilt is absent.
@@ -26,7 +34,7 @@ The live lane's crash test killed the session tracker with SIGKILL 36 times acro
 Method, tables and limits: [docs/findings.md](docs/findings.md), which the site shows at `/findings`. Every measurement: [METRICS.md](METRICS.md).
 
 ## What is built
-The batch lane has run on AWS. The site and the live lane run locally; their AWS host is Terraform, switched on with one variable, and is not live. The site shows the findings but reads no batch results.
+The batch lane has run on AWS. The site and the live lane run on one EC2 host behind CloudFront, and also run on a laptop. The site shows the findings but reads no batch results.
 
 ```mermaid
 flowchart TB
@@ -73,6 +81,12 @@ flowchart TB
     db --> coach
 ```
 
+## Live and under load
+- One EC2 host behind CloudFront runs the site, the session tracker, Kafka and Postgres ([docs/live-host.md](docs/live-host.md)).
+- Prometheus, Alertmanager and Grafana run beside them, with alarms sent by email. The database is backed up daily to S3.
+- Load test, last rate that held: 1200 pages/s with 12000 messages/s. First rate missed: 1600 pages/s with 16000 messages/s.
+- It ran on a GitHub runner with invented data, not on AWS ([live lane rows](METRICS.md#live-lane-and-load): `Load test: last rate that held`, `Load test: first rate missed`).
+
 ## What I'd show in an interview
 - [spark/zugzwang/estimate.py](spark/zugzwang/estimate.py): the statistics, with a bootstrap that resamples players by hashing so reruns agree, and a correction for testing several things at once.
 - [internal/store/stream.go](internal/store/stream.go): the tracker's transaction. A batch's points, player states and next Kafka offset commit together or not at all.
@@ -102,7 +116,7 @@ make reconcile IN=<parse OUT dir> MONTH=YYYY-MM   # parser games per day vs Lich
 `make my-history` reads only the two configured accounts, one request at a time, and writes Parquet under `data/personal/<site>/parquet` (git-ignored); opponents appear only as salted hashes. A rerun over the same games gives the same Parquet; from Chess.com it skips earlier months already on disk, while the Lichess export is streamed again. `make reconcile` reads Parquet footers and date statistics from Hugging Face with range requests (with a download cap) and exits non-zero if any day's counts differ.
 
 ### Run the site
-Sign-in with Lichess, history import and personal profiles run locally against Postgres in Docker; the site is not live. The findings are at `/findings`, without signing in. Set `ZZ_CONTACT_EMAIL` and `ZZ_PLAYER_SALT` in `.env` as above, add a token key, and start it:
+Sign-in with Lichess, history import and personal profiles are on the live site, and the findings are at `/findings`, without signing in. To run your own copy against Postgres in Docker, set `ZZ_CONTACT_EMAIL` and `ZZ_PLAYER_SALT` in `.env` as above, add a token key, and start it:
 ```
 echo "ZZ_TOKEN_KEY=$(openssl rand -base64 32)" >> .env
 make serve         # starts Postgres and Kafka, then the site
@@ -119,10 +133,10 @@ Open the [local address](http://localhost:8080) once the site is up.
 
 `GET /healthz` answers `ok` while the database does, and 503 when it does not.
 
-Only you can see your profile, and "Sign out and delete my data" removes every row and revokes the token. The profile of the account in `ZZ_LICHESS_USER` also shows the Chess.com account in `ZZ_CHESSCOM_USER`; no other profile shows Chess.com games. The session rules are the research job's, ported to Go and checked against it game by game (see [the decisions log](docs/decisions.md)).
+Only you can see your profile, and "Sign out and delete my data" removes their rows from the database and revokes the token; queued games and backups expire later, as the site's About page says. The profile of the account in `ZZ_LICHESS_USER` also shows the Chess.com account in `ZZ_CHESSCOM_USER`; no other profile shows Chess.com games. The session rules are the research job's, ported to Go and checked against it game by game (see [the decisions log](docs/decisions.md)).
 
 ### Run the game stream
-Finished games go through a local Kafka topic, `game-results`, to a tracker that scores each one with the same session rules and writes `game_points` in Postgres. It is local only.
+Finished games go through a local Kafka topic, `game-results`, to a tracker that scores each one with the same session rules and writes `game_points` in Postgres. The live host runs its own; these commands run it on your machine.
 ```
 make tracker       # starts Kafka and Postgres, then the tracker; Ctrl-C finishes the batch and stops
 bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess ID>   # after signing in once; safe to repeat
@@ -135,7 +149,7 @@ bin/zugzwang replay-games -in data/personal/lichess/parquet -user <your Lichess 
 make serve      # sign in, open "This session", press "Follow my games"
 make tracker    # in a second terminal: scores the games
 ```
-It is tested against a fake Lichess only; it has not yet run against the real one.
+Its tests use a fake Lichess.
 
 ### Load the game stream
 `zugzwang loadgen` writes synthetic players' games as Parquet (no real games, players or names), and `zugzwang replay` sends them through Kafka into a tracker it starts, at a chosen rate.
@@ -147,7 +161,7 @@ bin/zugzwang replay -in data/load/games -rate 0 -duration 30s -out data/load/run
 An event is one message, a player's or the opponent's row of a game. The report (`report.json` and a short table) has the events per second the tracker handled, the lag from produced to committed in Postgres (p50, p95, p99, maximum) and the consumer group's lag each second. `-metrics-port` serves the same numbers in Prometheus's format, and Go's pprof, on 127.0.0.1 only. A replay removes the users of its database (`ZZ_DATABASE_URL`, with the salt and brokers from the same settings as the tracker's) and refuses one where anyone has signed in; `make load-smoke` makes its own. Lag is measured with the machine's monotonic clock, so the replayer and the tracker run on one machine.
 
 ## Infrastructure
-AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, an ECS cluster with the parse and Spark tasks, the engine Lambda and the Athena tables). A Glue job is defined but switched off, because AWS denies Glue for this account. The host for the site and the live lane is switched on with one variable, `live_host_enabled`, and is off until the site goes live. CI plans the main stack on pull requests that touch it or the code it ships, and applies from `main` only after Ryan approves the `aws-apply` environment. Priced resources are listed in [docs/budget.md](docs/budget.md).
+AWS infrastructure is Terraform under [infra/](infra/): a one-time bootstrap ([infra/bootstrap/README.md](infra/bootstrap/README.md)) for remote state and GitHub OIDC roles, and the main stack (S3, ECR, IAM, a VPC without a NAT gateway, budget alarms, an ECS cluster with the parse and Spark tasks, the engine Lambda and the Athena tables). A Glue job is defined but switched off, because AWS denies Glue for this account. The host for the site and the live lane is switched by one variable, `live_host_enabled`, which is on. CI plans the main stack on pull requests that touch it or the code it ships, and applies from `main` only after Ryan approves the `aws-apply` environment. Priced resources are listed in [docs/budget.md](docs/budget.md).
 
 The month parse runs the same Go parser in one ECS Fargate task: it streams Lichess's monthly file over HTTPS (one connection, never stored) and uploads Parquet parts to `s3://zz-data-*/parquet/month=YYYY-MM/`, then `_parse_stats.json` and a `_SUCCESS` marker last. The image is built from the root `Dockerfile` and pushed to ECR by the Terraform apply job; a run starts only from the `Run month parse` workflow (`gh workflow run run-month.yml -f month=YYYY-MM [-f days=n]`), after Ryan approves `aws-apply`. Both the workflow and the parser refuse the holdout month; only the `Run holdout` workflow may parse it.
 
