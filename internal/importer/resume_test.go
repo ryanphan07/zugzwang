@@ -126,8 +126,8 @@ func TestImportsResumeAfterARestart(t *testing.T) {
 			}
 			mu.Lock()
 			asked = append(asked, user)
-			// The first player's second request: one slice is already saved.
-			wait := hold && !held && user == users[0] && len(asked) == 2
+			// The first player's second turn: every player has saved one slice.
+			wait := hold && !held && user == users[0] && len(asked) == len(users)+1
 			held = held || wait
 			mu.Unlock()
 			if wait {
@@ -138,17 +138,19 @@ func TestImportsResumeAfterARestart(t *testing.T) {
 			w.Write(bytes.ReplaceAll(export, []byte(me), []byte(user)))
 			return true
 		}
-		stop := e.boot(t, "")
-		for _, u := range users {
+		ctx, cancel := context.WithCancel(context.Background())
+		e.im = e.newImporter(ctx, "", 0)
+		for _, u := range users { // before the worker, so that the turns are known
 			e.signIn(t, u)
 			if !e.im.Start(u) {
 				t.Fatal("refused")
 			}
 		}
+		stop := e.work(t, cancel)
 		if interrupt {
 			<-entered
 			stop()
-			want := []string{"zzfx_c lichess 1", "zzfx_a lichess 0", "zzfx_b lichess 0"}
+			want := []string{"zzfx_c lichess 1", "zzfx_a lichess 1", "zzfx_b lichess 1"}
 			if got := e.jobs(t); !slices.Equal(got, want) {
 				t.Errorf("stored after shutdown = %v, want %v", got, want)
 			}
@@ -169,15 +171,15 @@ func TestImportsResumeAfterARestart(t *testing.T) {
 		games = e.strings(t, `SELECT (to_jsonb(g))::text FROM games g ORDER BY user_id, site, game_id, color`)
 		mu.Lock()
 		defer mu.Unlock()
-		return games, slices.Compact(slices.Clone(asked))
+		return games, slices.Clone(asked)
 	}
 	want, _ := run(false)
 	got, order := run(true)
 	if len(want) == 0 || !reflect.DeepEqual(got, want) {
 		t.Errorf("after a restart %d games are stored, uninterrupted %d, or they differ", len(got), len(want))
 	}
-	if !slices.Equal(order, users) {
-		t.Errorf("restored order = %v, want %v", order, users)
+	if want := slices.Concat(users, users); !slices.Equal(order, want) { // two turns each
+		t.Errorf("restored order = %v, want %v", order, want)
 	}
 }
 

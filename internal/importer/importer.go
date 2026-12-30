@@ -1,5 +1,5 @@
 // Package importer brings a signed-in player's own history into Postgres and
-// computes their profile cells. One worker imports one player at a time, and
+// computes their profile cells. One worker imports for one player at a time, and
 // every request goes through internal/history and internal/sources (D2, D11).
 //
 // A Lichess history is read oldest first in slices, each saved before the next
@@ -7,6 +7,10 @@
 // moment, so a later import starts from the newest stored game, and the one
 // request slot is free between slices. Lichess serves an account's owner
 // faster, so the export carries the player's own token when one can be had.
+//
+// Imports take turns, one slice each in the order of the line, so a short
+// history does not wait for the whole of a long one before it. What a started
+// import needs for its next turn lives in its job, not in a goroutine.
 //
 // Each waiting or running import also has a row in import_jobs, which outlives
 // the process: Run puts those rows back in the queue after a restart.
@@ -41,7 +45,7 @@ import (
 
 const (
 	maxQueued  = 100           // players waiting; more are turned away
-	maxRunTime = 2 * time.Hour // one player's import, so one huge history cannot hold the worker forever
+	maxRunTime = 2 * time.Hour // one player's own turns, so no import goes on forever
 	batchRows  = 5000
 	// sliceGames takes about 12 s at Lichess's 25 games a second for anonymous
 	// exports, the slowest rate and the fallback, so sign-in's two calls fit its
@@ -74,7 +78,7 @@ type Status struct {
 	Step  string            // Running: what is happening now
 	Bytes int64             // Running: downloaded so far
 	Err   map[string]string // Finished: a message for each site that failed
-	Ahead int               // Queued: the running import and those queued earlier
+	Ahead int               // Queued: the import in work and those before it in line
 }
 
 // Active reports whether the page should keep refreshing.
@@ -82,8 +86,11 @@ func (s Status) Active() bool { return s.State == Queued || s.State == Running }
 
 // Stats is what the site's metrics page says about imports. It names no player.
 type Stats struct {
-	Waiting, Running int   // players
-	Failed           int64 // imports of one site that ended in an error, since the start
+	Waiting int // players whose import has not started
+	// Running counts every started import, so it can be more than 1: they take
+	// turns, and only one is in work at any moment.
+	Running int
+	Failed  int64 // imports of one site that ended in an error, since the start
 	// Idle is the time since the worker last made progress while an import
 	// waits or runs, and 0 with none.
 	Idle time.Duration
@@ -110,7 +117,7 @@ type Options struct {
 	ChessComURL   string
 	Now           func() time.Time
 	SliceGames    int           // most games one Lichess request asks for; 0 means 300
-	MaxRunTime    time.Duration // one player's import; 0 means 2 hours
+	MaxRunTime    time.Duration // one player's own turns, without the waits between them; 0 means 2 hours
 }
 
 // IsOwner reports whether a Lichess ID is the configured owner's, the only
@@ -126,10 +133,29 @@ type job struct {
 	cancel context.CancelFunc
 	bytes  atomic.Int64
 	queued time.Time
-	seq    int // place in the queue, 0 until it is in; guarded by Importer.mu
+
+	// What a started import keeps between its turns. The worker's alone while
+	// the job is Importer.current; guarded by Importer.mu while it is in line.
+	started bool
+	left    []string    // sites not begun
+	site    *siteImport // the site in progress, nil between two
+	spent   time.Duration
+	paused  time.Time         // when the last turn ended
+	errs    map[string]string // a message for each site that failed
 
 	mu     sync.Mutex
 	status Status
+}
+
+// siteImport is one site's part of a job.
+type siteImport struct {
+	site, account string
+	opts          history.Options // Since moves on with each slice
+	token         string          // "" is anonymous, also after Lichess refused it
+	previous      time.Time       // the last start of the slice before
+	added         int64
+	slices        int
+	spent, waited time.Duration // in its own turns, and between them
 }
 
 func (j *job) set(s Status) {
@@ -146,18 +172,20 @@ func (j *job) get() Status {
 	return s
 }
 
-// Importer owns the queue. Create it with New and run its worker with Run.
+// Importer owns the line of imports. Create it with New and run its worker with
+// Run.
 type Importer struct {
-	opts  Options
-	base  context.Context // the server's context: an import outlives the request that started it
-	queue chan *job
+	opts Options
+	base context.Context // the server's context: an import outlives the request that started it
+	wake chan struct{}   // holds one signal: something may be in line
 
 	failed atomic.Int64
 
 	mu      sync.Mutex
 	jobs    map[string]*job // each player's latest job
+	waiting []*job          // in line, the next one first; also started jobs between turns
+	current *job            // the one the worker has
 	stepped time.Time       // when the worker last made progress
-	lastSeq int             // the latest job.seq given out
 }
 
 // New returns an Importer whose jobs end when ctx does.
@@ -168,7 +196,7 @@ func New(ctx context.Context, opts Options) *Importer {
 	if opts.MaxRunTime <= 0 {
 		opts.MaxRunTime = maxRunTime
 	}
-	return &Importer{opts: opts, base: ctx, queue: make(chan *job, maxQueued), jobs: map[string]*job{}}
+	return &Importer{opts: opts, base: ctx, wake: make(chan struct{}, 1), jobs: map[string]*job{}}
 }
 
 // Start queues an import unless the player already has one waiting or running.
@@ -208,13 +236,10 @@ func (im *Importer) Start(user string, sites ...string) bool {
 		im.mu.Unlock()
 		return true
 	}
-	select {
-	case im.queue <- j:
-		im.placed(j)
-		im.mu.Unlock()
+	queued := im.enqueue(j)
+	im.mu.Unlock()
+	if queued {
 		return true
-	default:
-		im.mu.Unlock()
 	}
 	// The job still holds the player's place, so no newer row is removed here.
 	im.removeJobs(user, sites)
@@ -231,11 +256,18 @@ func (im *Importer) Start(user string, sites ...string) bool {
 	return false
 }
 
-// placed records a job's place in the queue. The caller holds im.mu across the
-// send and this, so the places are in the queue's order.
-func (im *Importer) placed(j *job) {
-	im.lastSeq++
-	j.seq = im.lastSeq
+// enqueue puts a new job at the back of the line and wakes the worker, or reports
+// that the line is full. The caller holds im.mu.
+func (im *Importer) enqueue(j *job) bool {
+	if len(im.waiting) >= maxQueued {
+		return false
+	}
+	im.waiting = append(im.waiting, j)
+	select {
+	case im.wake <- struct{}{}:
+	default: // a signal is already there
+	}
+	return true
 }
 
 func (im *Importer) newJob(user string, sites []string) *job {
@@ -298,12 +330,10 @@ func (im *Importer) restore() {
 			}
 		} else {
 			j := im.newJob(st.UserID, sites)
-			select {
-			case im.queue <- j:
-				im.placed(j)
+			if im.enqueue(j) {
 				im.jobs[st.UserID] = j
 				restored++
-			default:
+			} else {
 				j.cancel()
 				left++
 			}
@@ -330,26 +360,23 @@ func (im *Importer) Status(user string) Status {
 	return s
 }
 
-// ahead counts the running import and those queued before j. A job still being
-// stored has no place yet and is behind all of them. The caller holds im.mu.
-func (im *Importer) ahead(j *job) (n int) {
-	for _, o := range im.jobs {
-		if o == j {
-			continue
-		}
-		switch o.get().State {
-		case Running:
-			n++
-		case Queued:
-			if o.seq > 0 && (j.seq == 0 || o.seq < j.seq) {
-				n++
-			}
-		}
+// ahead counts the job in work and those in line before j. A job still being
+// stored is not in line yet and is behind all of them. The caller holds im.mu.
+func (im *Importer) ahead(j *job) int {
+	if j == im.current {
+		return 0
+	}
+	n := slices.Index(im.waiting, j)
+	if n < 0 {
+		n = len(im.waiting)
+	}
+	if im.current != nil {
+		n++
 	}
 	return n
 }
 
-// Stats counts the waiting, running and failed imports.
+// Stats counts the waiting, started and failed imports.
 func (im *Importer) Stats() Stats {
 	im.mu.Lock()
 	defer im.mu.Unlock()
@@ -395,10 +422,16 @@ func (im *Importer) Cancel(user string) {
 	if j := im.jobs[user]; j != nil {
 		j.cancel()
 		delete(im.jobs, user)
+		// The worker sees the end of the one it has by itself.
+		if i := slices.Index(im.waiting, j); i >= 0 {
+			im.waiting = slices.Delete(im.waiting, i, i+1)
+			j.logCancelled()
+		}
 	}
 }
 
-// Run is the worker. It returns when the server's context ends.
+// Run is the worker: it gives the first job in line one turn and puts it at the
+// back until it is finished. It returns when the server's context ends.
 func (im *Importer) Run() error {
 	// Downloads hold opponents' names (D34); a crash may have left some behind.
 	if err := os.RemoveAll(im.dir()); err != nil {
@@ -407,127 +440,208 @@ func (im *Importer) Run() error {
 	if im.base.Err() == nil {
 		im.restore()
 	}
-	for {
-		select {
-		case <-im.base.Done():
-			return nil
-		case j := <-im.queue:
-			im.run(j)
+	for im.base.Err() == nil {
+		j := im.next()
+		if j == nil {
+			select {
+			case <-im.base.Done():
+			case <-im.wake:
+			}
+			continue
 		}
+		im.putBack(j, im.turn(j))
+	}
+	return nil
+}
+
+// next takes the first job in line, or returns nil when nothing waits.
+func (im *Importer) next() *job {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	if len(im.waiting) == 0 {
+		return nil
+	}
+	im.current = im.waiting[0]
+	im.waiting = slices.Delete(im.waiting, 0, 1)
+	return im.current
+}
+
+// putBack ends a turn. An unfinished job goes to the back of the line, however
+// long that is: its player was accepted before. A job that was cancelled, or
+// that the server's end stopped, does not.
+func (im *Importer) putBack(j *job, unfinished bool) {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	im.current = nil
+	if !unfinished {
+		return
+	}
+	if j.ctx.Err() != nil {
+		j.logCancelled()
+		return
+	}
+	if len(im.waiting) > 0 { // alone, its next turn is now
+		var site string
+		if j.site != nil {
+			site = j.site.site
+		} else {
+			site = j.left[0]
+		}
+		j.set(Status{State: Running, Step: "Downloading your " + siteName(site) + " games, taking turns with other players"})
+	}
+	j.paused = time.Now()
+	im.waiting = append(im.waiting, j)
+}
+
+// logCancelled says where a started import stopped. The caller may read what
+// the job keeps between turns.
+func (j *job) logCancelled() {
+	if s := j.site; s != nil {
+		slog.Info("import cancelled", "site", s.site, "slices", s.slices, "duration", s.spent.Round(time.Millisecond), "waited", s.waited.Round(time.Millisecond))
 	}
 }
 
 func (im *Importer) dir() string { return filepath.Join(im.opts.DataDir, "imports") }
 
-func (im *Importer) run(j *job) {
-	defer j.cancel()
-	if j.ctx.Err() != nil { // cancelled or shutting down before it started: not an attempt
-		return
+func siteName(site string) string {
+	if site == history.SiteChessCom {
+		return "Chess.com"
 	}
-	im.jobQuery("import attempt not counted", j.user, func(ctx context.Context) error {
-		return im.opts.Store.CountImportAttempt(ctx, j.user, j.sites)
-	})
-	im.step()
-	defer im.step()
-	ctx, cancel := context.WithTimeout(j.ctx, im.opts.MaxRunTime)
+	return "Lichess"
+}
+
+// turn gives a job one turn: one slice of a Lichess history, or a whole
+// Chess.com import. It reports whether the job is unfinished, which a cancelled
+// one is too.
+func (im *Importer) turn(j *job) (unfinished bool) {
+	if j.ctx.Err() != nil { // cancelled or shutting down: if not started, not an attempt
+		return true
+	}
+	if !j.started {
+		j.started, j.left, j.errs = true, j.sites, map[string]string{}
+		j.set(Status{State: Running, Step: "Downloading your " + siteName(j.left[0]) + " games"})
+		im.jobQuery("import attempt not counted", j.user, func(ctx context.Context) error {
+			return im.opts.Store.CountImportAttempt(ctx, j.user, j.sites)
+		})
+		im.step()
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(j.ctx, im.opts.MaxRunTime-j.spent)
 	defer cancel()
-	done := Status{State: Finished, Err: map[string]string{}}
-	type target struct{ site, name, account string }
-	var targets []target
-	for _, s := range j.sites {
-		if s == history.SiteChessCom {
-			targets = append(targets, target{s, "Chess.com", im.opts.OwnerChessCom})
-		} else {
-			targets = append(targets, target{s, "Lichess", j.user})
-		}
+	first := j.site == nil
+	if first {
+		j.site = &siteImport{site: j.left[0]}
+		j.left = j.left[1:]
 	}
-	for _, s := range targets {
-		if ctx.Err() != nil {
-			break
-		}
-		start := time.Now()
-		added, rows, slices, authorized, err := im.site(ctx, j, s.site, s.name, s.account)
-		if j.ctx.Err() != nil {
-			slog.Info("import cancelled", "site", s.site, "slices", slices, "duration", time.Since(start).Round(time.Millisecond))
-			break
-		}
-		if err != nil {
-			im.failed.Add(1)
-			done.Err[s.site] = message(err, s.name)
-			slog.Error("import failed", "site", s.site, "slices", slices, "rows_added", added, "error", scrub(err, j.user, s.account), "duration", time.Since(start).Round(time.Millisecond))
-			continue
-		}
-		slog.Info("import finished", "site", s.site, "slices", slices, "rows", rows, "rows_added", added, "duration", time.Since(start).Round(time.Millisecond), "authorized", authorized)
+	s := j.site
+	if !j.paused.IsZero() {
+		s.waited += start.Sub(j.paused)
 	}
-	// A shutdown keeps the rows for the next process, and a cancelled job's
-	// player is gone, rows and all. They are removed before the status says
-	// Finished, after which a new Start may store them again.
+	var more bool
+	var rows int
+	var err error
+	if first {
+		err = im.begin(ctx, j.user, s)
+	}
+	if err == nil {
+		more, rows, err = im.siteTurn(ctx, j, s)
+	}
+	spent := time.Since(start)
+	s.spent += spent
+	j.spent += spent
+	if j.ctx.Err() != nil || (more && err == nil) {
+		return true
+	}
+
+	times := []any{"duration", s.spent.Round(time.Millisecond), "waited", s.waited.Round(time.Millisecond)}
+	if err != nil {
+		im.failed.Add(1)
+		j.errs[s.site] = message(err, siteName(s.site))
+		slog.Error("import failed", append([]any{"site", s.site, "slices", s.slices, "rows_added", s.added, "error", scrub(err, j.user, s.account)}, times...)...)
+	} else {
+		slog.Info("import finished", append(append([]any{"site", s.site, "slices", s.slices, "rows", rows, "rows_added", s.added}, times...), "authorized", s.token != "")...)
+	}
+	j.site = nil
+	if len(j.left) > 0 && ctx.Err() == nil {
+		return true
+	}
+	im.finish(j)
+	return false
+}
+
+// finish ends a job that ran to its end, well or badly. The rows are removed
+// before the status says Finished, after which a new Start may store them again.
+// A shutdown keeps them for the next process, and a cancelled job's player is
+// gone, rows and all.
+func (im *Importer) finish(j *job) {
+	defer j.cancel()
 	if j.ctx.Err() == nil {
 		im.removeJobs(j.user, j.sites)
 	}
-	j.set(done)
+	j.set(Status{State: Finished, Err: j.errs})
+	im.step()
 }
 
-// site brings one site's new games into the database and then recomputes its
-// profile cells. It returns the rows added, the rows stored and the number of
-// slices asked for, and whether the player's token was still in use at the end.
-// If a slice fails, the slices before it stay saved and the old profile stays.
-func (im *Importer) site(ctx context.Context, j *job, site, name, account string) (added int64, rows, slices int, authorized bool, err error) {
-	newest, err := im.opts.Store.LastStart(ctx, j.user, site)
-	if err != nil {
-		return 0, 0, 0, false, err
-	}
-	var token string // never sent with a Chess.com request
-	if site == history.SiteLichess {
-		token = im.token(ctx, j.user)
-	}
-	opts := history.Options{Site: site, User: account, AllowedUser: account, Salt: im.opts.Salt, BaseURL: im.opts.LichessURL, Now: im.opts.Now}
-	if !newest.IsZero() {
-		opts.Since = newest.Add(-overlap)
-	}
-	if site == history.SiteChessCom {
-		opts.BaseURL = im.opts.ChessComURL // one run: it asks for one month at a time
+// begin finds out where a site's import starts and reads the player's token.
+func (im *Importer) begin(ctx context.Context, user string, s *siteImport) error {
+	s.account = user
+	s.opts = history.Options{Site: s.site, Salt: im.opts.Salt, Now: im.opts.Now}
+	if s.site == history.SiteChessCom {
+		s.account = im.opts.OwnerChessCom
+		s.opts.BaseURL = im.opts.ChessComURL // one run: it asks for one month at a time
 	} else {
-		opts.Max = im.opts.SliceGames
+		s.opts.BaseURL, s.opts.Max = im.opts.LichessURL, im.opts.SliceGames
 	}
-	var previous time.Time // the last start of the slice before
-	for {
-		if err := ctx.Err(); err != nil {
-			return added, 0, slices, token != "", err
-		}
-		slices++
-		n, last, err := im.slice(ctx, j, name, token, opts)
-		var status *sources.StatusError
-		if token != "" && errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
-			// The follower turns following off for a refused token (D91), not us.
-			slog.Warn("export refused the sign-in token, importing anonymously", "status", status.Code)
-			token = ""
-			n, last, err = im.slice(ctx, j, name, token, opts) // the same slice again
-		}
-		added += n
-		if err == nil {
-			im.step()
-		}
-		if errors.Is(err, parse.ErrNoGames) { // no games, or no more: not a failure
-			break
-		}
-		if err != nil {
-			return added, 0, slices, token != "", err
-		}
-		// Not "fewer than Max games": Lichess does not promise full slices.
-		if site == history.SiteChessCom || !last.After(previous) {
-			break
-		}
-		previous, opts.Since = last, last
+	s.opts.User, s.opts.AllowedUser = s.account, s.account
+	newest, err := im.opts.Store.LastStart(ctx, user, s.site)
+	if err != nil {
+		return err
+	}
+	if !newest.IsZero() {
+		s.opts.Since = newest.Add(-overlap)
+	}
+	if s.site == history.SiteLichess { // never sent with a Chess.com request
+		s.token = im.token(ctx, user)
+	}
+	return nil
+}
+
+// siteTurn brings one slice of a site's new games into the database. It reports
+// whether there may be more; if not, it recomputes the site's profile cells and
+// returns the rows stored. If a slice fails, the slices before it stay saved and
+// the old profile stays.
+func (im *Importer) siteTurn(ctx context.Context, j *job, s *siteImport) (more bool, rows int, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, 0, err
+	}
+	name := siteName(s.site)
+	s.slices++
+	n, last, err := im.slice(ctx, j, name, s.token, s.opts)
+	var status *sources.StatusError
+	if s.token != "" && errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
+		// The follower turns following off for a refused token (D91), not us.
+		slog.Warn("export refused the sign-in token, importing anonymously", "status", status.Code)
+		s.token = ""
+		n, last, err = im.slice(ctx, j, name, s.token, s.opts) // the same slice again
+	}
+	s.added += n
+	if err != nil && !errors.Is(err, parse.ErrNoGames) { // no games, or no more: not a failure
+		return false, 0, err
+	}
+	im.step()
+	// Not "fewer than Max games": Lichess does not promise full slices.
+	if err == nil && s.site != history.SiteChessCom && last.After(s.previous) {
+		s.previous, s.opts.Since = last, last
+		return true, 0, ctx.Err() // out of time: do not wait in line to say so
 	}
 
 	j.set(Status{State: Running, Step: "Computing your " + name + " profile"})
-	all, err := im.opts.Store.Games(ctx, j.user, site)
+	all, err := im.opts.Store.Games(ctx, j.user, s.site)
 	if err != nil {
-		return added, 0, slices, token != "", err
+		return false, 0, err
 	}
-	cells := tilt.Cells(tilt.Build(all), features.PlayerKey(im.opts.Salt, account))
-	return added, len(all), slices, token != "", im.opts.Store.SaveProfile(ctx, j.user, site, cells)
+	cells := tilt.Cells(tilt.Build(all), features.PlayerKey(im.opts.Salt, s.account))
+	return false, len(all), im.opts.Store.SaveProfile(ctx, j.user, s.site, cells)
 }
 
 // token is the player's own Lichess token, or "" to import anonymously: one that
