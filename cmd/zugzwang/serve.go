@@ -74,7 +74,7 @@ func runServe(ctx context.Context, args []string) (err error) {
 
 	client := sources.New(cfg.ContactEmail)
 	opts := importer.Options{
-		Store: db, Client: client, DataDir: cfg.DataDir, Salt: cfg.PlayerSalt, LichessURL: lichessBaseURL,
+		Store: db, Client: client, Sealer: sealer, DataDir: cfg.DataDir, Salt: cfg.PlayerSalt, LichessURL: lichessBaseURL,
 		Owner: cfg.LichessUser, OwnerChessCom: cfg.ChessComUser,
 	}
 	ctx, cancel := context.WithCancel(ctx)
