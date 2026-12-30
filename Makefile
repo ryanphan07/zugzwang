@@ -1,4 +1,4 @@
-.PHONY: lint test check postgres stream-up serve tracker tilt-golden restore-drill live-prepare live-check live-rebuild-check build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke play-check
+.PHONY: lint test check postgres stream-up serve tracker tilt-golden restore-drill live-prepare live-check live-numbers live-rebuild-check build sample parse my-history reconcile spark-image spark-check spark-local spark-task-image spark-task-check engine-image label engine-check load-smoke play-check
 
 DAYS ?= 3
 
@@ -65,6 +65,12 @@ live-prepare:
 live-check:
 	@test -n "$(URL)" || { echo "usage: make live-check URL=https://<address>"; exit 2; }
 	@scripts/live-check.sh "$(URL)"
+
+# For Ryan's terminal only, never a session's: reads the live host's numbers as
+# METRICS.md rows into data/live-numbers/.
+live-numbers:
+	@test -n "$(PROFILE)" || { echo "usage: make live-numbers PROFILE=<aws profile>"; exit 2; }
+	@scripts/live-numbers.sh "$(PROFILE)"
 
 # The live host's containers and a restore, from a copy of the repository, with
 # no AWS.
