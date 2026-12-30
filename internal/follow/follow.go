@@ -1,8 +1,8 @@
 // Package follow sends a signed-in player's Lichess games to Kafka as they end.
-// Each followed player has one event stream open; a finished game is fetched by
-// ID, turned into rows by internal/history and produced for the tracker. Every
-// request goes through internal/sources, and no game is fetched before it is
-// over (D2, D10).
+// A followed player with a place has one event stream open; a finished game is
+// fetched by ID, turned into rows by internal/history and produced for the
+// tracker. Every request goes through internal/sources, and no game is fetched
+// before it is over (D2, D10).
 package follow
 
 import (
@@ -45,7 +45,7 @@ type Options struct {
 	Producer *stream.Producer
 	Sealer   *auth.Sealer // opens the stored tokens
 	Salt     string
-	Max      int    // most players followed; 0 means MaxPlayers
+	Max      int    // most players followed at once; 0 means MaxPlayers
 	BaseURL  string // empty means Lichess; tests point it at httptest
 
 	Poll         time.Duration // how often the followed players are read again
@@ -53,6 +53,7 @@ type Options struct {
 	FetchTimeout time.Duration // one export, the wait for the slot included
 	MinBackoff   time.Duration
 	MaxBackoff   time.Duration
+	IdleAfter    time.Duration                              // idle this long, a place goes to one waiting; 0 means an hour
 	Sleep        func(context.Context, time.Duration) error // the wait before a reconnect
 	Now          func() time.Time
 	Logger       *slog.Logger
@@ -77,6 +78,9 @@ type Follower struct {
 	// refused holds the sealed token that following was last turned off for. It is
 	// lost on a restart; turning following on again then finds it out again.
 	refused map[string][]byte
+	// When each player last looked at their page and last finished a new game.
+	// Only those who want following are kept.
+	looked, played map[string]time.Time
 }
 
 // Refused reports whether following was turned off because this sealed token is
@@ -94,9 +98,13 @@ func (f *Follower) setRefused(user string, sealed []byte) {
 }
 
 // State reports a user's state; one the Follower does not know is Connecting.
+// Asking counts as looking: the session page asks each time it loads, so the
+// user keeps their place, or gets the next one, while the page is open. Call it
+// only for the user whose page it is.
 func (f *Follower) State(user string) State {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.looked[user] = f.opts.Now()
 	return f.states[user]
 }
 
@@ -157,6 +165,9 @@ func New(opts Options) *Follower {
 	if opts.MaxBackoff == 0 {
 		opts.MaxBackoff = defaultMaxBackoff
 	}
+	if opts.IdleAfter == 0 {
+		opts.IdleAfter = defaultIdleAfter
+	}
 	if opts.Sleep == nil {
 		opts.Sleep = sleep
 	}
@@ -166,16 +177,19 @@ func New(opts Options) *Follower {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Follower{opts: opts, states: map[string]State{}, refused: map[string][]byte{}}
+	return &Follower{opts: opts, states: map[string]State{}, refused: map[string][]byte{},
+		looked: map[string]time.Time{}, played: map[string]time.Time{}}
 }
 
 type running struct {
 	cancel context.CancelFunc
 	done   chan struct{} // closed when the player's goroutine has ended
+	placed time.Time     // when the player got the place
 }
 
-// Run follows every player who has following on, up to Max, until ctx ends; then
-// it closes the streams, waits for every goroutine and returns nil. The only
+// Run follows the players who have following on, at most Max at once, until ctx
+// ends; then it closes the streams, waits for every goroutine and returns nil.
+// The others wait in a line, and get the place of a holder who is idle. The only
 // error is that the followed players cannot be read at the start.
 func (f *Follower) Run(ctx context.Context) error {
 	users, err := f.opts.Store.Followed(ctx)
@@ -193,10 +207,33 @@ func (f *Follower) Run(ctx context.Context) error {
 
 	poll := time.NewTicker(f.opts.Poll)
 	defer poll.Stop()
+	var line []string // those waiting for a place, the longest first
+	// A player never has two streams: stop waits for the goroutine to end.
+	stop := func(user string) {
+		r := players[user]
+		r.cancel()
+		<-r.done
+		delete(players, user)
+	}
+	// place gives the next in line a place.
+	place := func(now time.Time) {
+		i := f.next(line, now)
+		user := line[i]
+		line = slices.Delete(line, i, i+1)
+		playerCtx, end := context.WithCancel(ctx)
+		r := running{end, make(chan struct{}), now}
+		players[user] = r
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer close(r.done)
+			defer end()
+			f.player(user).run(playerCtx)
+		}()
+	}
 	over := 0
 	for {
-		// Forget the ones that ended by themselves, and stop the ones switched
-		// off. Waiting for each means a player never has two streams.
+		// Forget the ones that ended by themselves, and stop the ones switched off.
 		for user, r := range players {
 			select {
 			case <-r.done:
@@ -205,33 +242,39 @@ func (f *Follower) Run(ctx context.Context) error {
 			default:
 			}
 			if !slices.Contains(users, user) {
-				r.cancel()
-				<-r.done
-				delete(players, user)
+				stop(user)
 			}
 		}
-		var waiting []string
+		f.forget(users)
+		line = slices.DeleteFunc(line, func(user string) bool { return !slices.Contains(users, user) })
 		for _, user := range users {
-			if _, ok := players[user]; ok {
-				continue
+			if _, ok := players[user]; !ok && !slices.Contains(line, user) {
+				line = append(line, user)
 			}
-			if len(players) >= f.opts.Max {
-				waiting = append(waiting, user)
-				continue
-			}
-			playerCtx, stop := context.WithCancel(ctx)
-			r := running{stop, make(chan struct{})}
-			players[user] = r
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer close(r.done)
-				defer stop()
-				f.player(user).run(playerCtx)
-			}()
 		}
-		f.setWaiting(waiting)
-		if left := len(waiting); left != over {
+
+		now := f.opts.Now()
+		for len(line) > 0 && len(players) < f.opts.Max {
+			place(now)
+		}
+		// Those who give up a place join the line after the loop, so nobody gets
+		// one back in the round that took it.
+		var gaveUp []string
+		for len(line) > 0 {
+			user, ok := f.idlest(users, players, now)
+			if !ok {
+				break
+			}
+			stop(user)
+			gaveUp = append(gaveUp, user)
+			place(now)
+		}
+		line = append(line, gaveUp...)
+		f.setWaiting(line)
+		if len(gaveUp) > 0 {
+			f.opts.Logger.Info("follow places moved", "count", len(gaveUp))
+		}
+		if left := len(line); left != over {
 			over = left
 			f.opts.Logger.Warn("more players want following than the limit", "limit", f.opts.Max, "not_followed", left)
 		}

@@ -247,6 +247,9 @@ func (p *player) send(ctx context.Context, rows []features.Row, inKafka func(gam
 			}
 		}
 	}
+	if unsent > 0 {
+		p.f.playedNow(p.user)
+	}
 	inKafka(unsent)
 	if err := p.f.opts.Store.AdvanceFollowMark(ctx, p.user, history.SiteLichess, rows[len(rows)-1].UTCStart); err != nil {
 		return err
