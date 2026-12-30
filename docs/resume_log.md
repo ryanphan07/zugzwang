@@ -235,3 +235,33 @@ Append-only facts for Ryan's experience bank. Format and rules: the Resume log s
 **How:** Go, pgx, PostgreSQL, a Prometheus counter.
 **Measured:** none.
 **Unverified:** Neither has run on the live host.
+
+## 2026-12-27 — z3-s04-fast-import
+**Built:** Lichess imports download with the player's own token, falling back to anonymous; a waiting player sees how many are ahead.
+**How:** Go, net/http bearer requests through the one-request client, AES-GCM sealed tokens in PostgreSQL, tests against a fake Lichess.
+**Measured:** none
+**Unverified:** nothing ran against lichess.org or AWS; the real download speed.
+
+## 2026-12-28 — z4-s10-example-page
+**Built:** a public /example page showing an invented player's session and profile, and link-preview tags with a picture on every page.
+**How:** Go templates, `coach.Summarize` and `section.fill` on fixed inputs, a `baseURL` template function, `img-src 'self'` in the content policy.
+**Measured:** none
+**Unverified:** the live page on a phone and the preview in a chat app.
+
+## 2026-12-28 — z3-s05-game-delay
+**Built:** the site measures the time from Lichess's "game finished" event to the game being in Kafka, and an alarm fires when players want following and no connection is open.
+**How:** Go, a hand-written Prometheus histogram and counters, a Prometheus rule with promtool tests, a Grafana panel, tests against real Kafka and PostgreSQL with a fake Lichess.
+**Measured:** none
+**Unverified:** no real game has been timed; the alarm and the panel have not run on AWS.
+
+## 2026-12-28 — z3-s06-import-turns
+**Built:** history imports of several players take turns, one slice each, so a short history is ready without waiting for a long one.
+**How:** Go, one worker over a mutex-guarded line of resumable jobs, PostgreSQL, race-detector tests against a fake Lichess that records the request order.
+**Measured:** none
+**Unverified:** nothing ran against lichess.org or AWS.
+
+## 2026-12-28 — z3-s07-follow-places
+**Built:** when every place for live following is taken, a player idle for an hour gives theirs to one who is waiting, and someone with their session page open goes first.
+**How:** Go, a waiting line and idle times in the follower's memory, a movable test clock, tests against real Kafka and PostgreSQL with a fake Lichess.
+**Measured:** none
+**Unverified:** not run on the live site, against real Lichess, or with 20 or more players.
