@@ -1,6 +1,6 @@
 # The live host: switching on, a domain, restoring
 
-Nothing here has been run on AWS. The resources are in infra/main behind `live_host_enabled` (D104, D110, D113-D117).
+Switching on worked on 2026-12-27. Adding a domain and restoring a backup are untried. The resources are in infra/main behind `live_host_enabled` (D104, D110, D113-D117).
 
 ## Switching on
 Everything runs from the repository root, in us-east-2, with Ryan's admin credentials in the environment.
