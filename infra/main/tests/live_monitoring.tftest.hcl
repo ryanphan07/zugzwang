@@ -217,8 +217,8 @@ run "on" {
     error_message = "Prometheus keeps its data on the data disk."
   }
   assert {
-    condition     = strcontains(jsondecode(aws_ecs_task_definition.monitoring["prometheus"].container_definitions)[1].command[0], "--storage.tsdb.retention.time=7d --storage.tsdb.retention.size=850MB")
-    error_message = "Seven days, and under 1 GB."
+    condition     = strcontains(jsondecode(aws_ecs_task_definition.monitoring["prometheus"].container_definitions)[1].command[0], "--storage.tsdb.retention.time=30d --storage.tsdb.retention.size=850MB")
+    error_message = "Thirty days, and under 1 GB."
   }
   assert {
     condition = {
