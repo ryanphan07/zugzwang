@@ -143,6 +143,7 @@ func TestLiveNumbersRows(t *testing.T) {
 	}
 	wantAll(t, out,
 		"include Ryan's own account", "include robots", "deleted their data",
+		"Prometheus keeps 30 days or up to 850 MB (D133)",
 		row("site scrapes answered, of those made", "40000 of 40320"),
 		row("requests, without GET /healthz", "at least 900"),
 		row("requests answered with a 5xx, without GET /healthz", "at least 3"),
