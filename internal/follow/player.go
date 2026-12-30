@@ -56,6 +56,7 @@ func (p *player) run(ctx context.Context) {
 			delay = p.f.opts.MinBackoff
 		}
 		wait := jitter(delay)
+		p.f.opts.Metrics.interrupted()
 		p.log.Warn("follow interrupted", "error", p.scrub(err), "retry_in", wait.Round(time.Millisecond))
 		if p.f.opts.Sleep(ctx, wait) != nil {
 			return
@@ -119,7 +120,7 @@ func (p *player) connect(ctx context.Context) error {
 	p.f.setState(p.user, Connected)
 	defer p.f.setState(p.user, Connecting)
 
-	events := make(chan string, eventBuffer)
+	events := make(chan finished, eventBuffer)
 	var readErr error // written before events is closed, read after
 	go func() {
 		defer close(events)
@@ -134,8 +135,8 @@ func (p *player) connect(ctx context.Context) error {
 	if err := p.closeGap(ctx, since); err != nil {
 		return err
 	}
-	for id := range events {
-		if err := p.game(ctx, id); err != nil {
+	for g := range events {
+		if err := p.game(ctx, g); err != nil {
 			return err
 		}
 	}
@@ -174,18 +175,19 @@ func (p *player) closeGap(ctx context.Context, since time.Time) error {
 	rows, _, err := p.fetch(ctx, history.LichessSinceURL(p.f.opts.BaseURL, p.user, since), 0)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			if serr := p.send(ctx, rows); serr != nil {
+			if serr := p.send(ctx, rows, p.f.opts.Metrics.caughtUp); serr != nil {
 				return serr
 			}
 		}
 		return fmt.Errorf("export missed games: %w", err)
 	}
-	return p.send(ctx, rows)
+	return p.send(ctx, rows, p.f.opts.Metrics.caughtUp)
 }
 
 // game fetches one finished game and sends it. A variant, a game against a bot
 // or one without clocks gives no rows (features.Rows) and nothing is sent.
-func (p *player) game(ctx context.Context, id string) error {
+func (p *player) game(ctx context.Context, g finished) error {
+	id := g.id
 	if p.sent[id] {
 		return nil
 	}
@@ -200,7 +202,7 @@ func (p *player) game(ctx context.Context, id string) error {
 	if st.Dropped[features.DropNoResult] > 0 {
 		return fmt.Errorf("export game %s: not over yet", id)
 	}
-	return p.send(ctx, rows)
+	return p.send(ctx, rows, func(int) { p.f.opts.Metrics.sentAfterEvent(time.Since(g.arrived)) })
 }
 
 // fetch reads an export into rows and closes it, which frees the request slot
@@ -222,7 +224,9 @@ func (p *player) fetch(ctx context.Context, url string, limit int64) ([]features
 
 // send writes both rows of the player's games to the topic in time order and
 // then moves the mark. A crash between the two sends them again, which is harmless.
-func (p *player) send(ctx context.Context, rows []features.Row) error {
+// Once Kafka has them, inKafka is called with the number of games this goroutine
+// had not sent before; it is not called when there are no rows.
+func (p *player) send(ctx context.Context, rows []features.Row, inKafka func(games int)) error {
 	rows = slices.DeleteFunc(rows, func(r features.Row) bool { return r.PlayerKey != p.key && r.OpponentKey != p.key })
 	if len(rows) == 0 {
 		return nil
@@ -233,24 +237,26 @@ func (p *player) send(ctx context.Context, rows []features.Row) error {
 	if err := p.f.opts.Producer.Send(ctx, p.user, history.SiteLichess, rows); err != nil {
 		return err
 	}
-	if err := p.f.opts.Store.AdvanceFollowMark(ctx, p.user, history.SiteLichess, rows[len(rows)-1].UTCStart); err != nil {
-		return err
-	}
-	games := 0
+	games, unsent := 0, 0
 	for _, r := range rows {
 		if r.PlayerKey == p.key {
 			games++
-			p.remember(r.GameID)
+			if !p.sent[r.GameID] {
+				unsent++
+				p.remember(r.GameID)
+			}
 		}
+	}
+	inKafka(unsent)
+	if err := p.f.opts.Store.AdvanceFollowMark(ctx, p.user, history.SiteLichess, rows[len(rows)-1].UTCStart); err != nil {
+		return err
 	}
 	p.log.Info("games sent", "games", games)
 	return nil
 }
 
+// remember takes a game that is not in sent yet.
 func (p *player) remember(id string) {
-	if p.sent[id] {
-		return
-	}
 	p.sent[id] = true
 	p.order = append(p.order, id)
 	if len(p.order) > remembered {

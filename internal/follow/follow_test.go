@@ -669,3 +669,74 @@ func TestUnopenableToken(t *testing.T) {
 		t.Error("the follower should report this token as refused, and no other")
 	}
 }
+
+// The counts of finished games, games caught up and interruptions.
+func TestMetrics(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.signIn("zzfx_alice")
+	m := &follow.Metrics{}
+	w.run(func(o *follow.Options) { o.Metrics = m })
+	w.ready("zzfx_alice", 1)
+
+	// The variant's event comes first, so it has been handled once the other has.
+	w.lichess.add(
+		game{id: "game0001", white: "zzfx_alice", black: "zzfx_oak", at: noon, variant: "Chess960"},
+		game{id: "game0002", white: "zzfx_alice", black: "zzfx_oak", at: noon.Add(time.Minute)},
+	)
+	w.lichess.finish("zzfx_alice", "game0001")
+	w.lichess.finish("zzfx_alice", "game0002")
+	w.until("the game is counted", func() bool { return m.Counts().Events > 0 })
+	got := m.Counts()
+	var bucketed int64
+	for _, n := range got.Buckets {
+		bucketed += n
+	}
+	if got.Events != 1 || bucketed != 1 || got.Seconds <= 0 || got.CatchUp != 0 || got.Interruptions != 0 {
+		t.Errorf("after a variant and a game: %+v, want one timed game", got)
+	}
+	timed := got
+
+	// Two games end while the stream is down. The export repeats the last one sent.
+	w.lichess.add(
+		game{id: "game0003", white: "zzfx_oak", black: "zzfx_alice", at: noon.Add(5 * time.Minute)},
+		game{id: "game0004", white: "zzfx_alice", black: "zzfx_ash", at: noon.Add(10 * time.Minute)},
+	)
+	w.lichess.drop("zzfx_alice")
+	w.until("the missed games are counted", func() bool { return m.Counts().CatchUp > 0 })
+	want := timed
+	want.CatchUp, want.Interruptions = 2, 1
+	if got := m.Counts(); got != want {
+		t.Errorf("after catching up: %+v, want %+v", got, want)
+	}
+}
+
+// Nothing is lost when Kafka takes none of the games being caught up: the mark
+// stays, so a later follower exports them all again.
+func TestSendFailsWhileCatchingUp(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.signIn("zzfx_alice")
+	want := []string{"game0001", "game0002", "game0003"}
+	for i, id := range want {
+		w.lichess.add(game{id: id, white: "zzfx_alice", black: "zzfx_oak", at: noon.Add(time.Duration(i) * time.Minute)})
+	}
+	m := &follow.Metrics{}
+	stop := w.run(func(o *follow.Options) {
+		o.Metrics = m
+		o.Producer.Close() // every send fails
+	})
+	w.until("two connections have failed", func() bool { return m.Counts().Interruptions >= 2 })
+	stop()
+	if at := w.mark("zzfx_alice"); !at.Equal(following) {
+		t.Errorf("mark = %v, want it unmoved at %v", at, following)
+	}
+	if got := m.Counts(); got.CatchUp != 0 || got.Events != 0 {
+		t.Errorf("games counted as sent although none was: %+v", got)
+	}
+
+	w.run()
+	if got := w.games(w.messages(6)["zzfx_alice"]); !slices.Equal(got, want) {
+		t.Errorf("games on the topic = %v, want %v", got, want)
+	}
+}

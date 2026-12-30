@@ -44,7 +44,7 @@ func exported(t *testing.T) []string {
 	// One request, so that the per-page series exist.
 	site.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/nothing", nil))
 	players := int64(0)
-	if err := siteMetrics.Write(&text, web.Gauges{Players: &players}); err != nil {
+	if err := siteMetrics.Write(&text, web.Gauges{Players: &players, Following: &players}); err != nil {
 		t.Fatal(err)
 	}
 	if err := stream.NewMetrics().WritePrometheus(&text, stream.Counts{}); err != nil {
