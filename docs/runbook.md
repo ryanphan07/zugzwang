@@ -45,6 +45,9 @@ aws ssm start-session --target "$ID"
 sudo docker ps -a
 ```
 
+## Read the live numbers
+`make live-numbers PROFILE=$AWS_PROFILE` prints METRICS.md rows and saves them to data/live-numbers/<date>.md (git-ignored). `scripts/live-numbers.sh <profile> <days>` asks for another period than 30 days; Prometheus keeps 30 (D133). If the command fails, use the port forward under "Look at it" (9090).
+
 ## A new version, and going back
 
 A new version is a merge to main: approve the Terraform run. The site is down for the moment its task restarts.
@@ -145,6 +148,7 @@ Each comes by email from `zz-live-alarms`, except a failed `uptime` run, which G
 | SiteDown | Prometheus cannot reach the site | read the `live/site` log |
 | failed `uptime` run | from outside, the site did not answer on two tries | read the run (`gh run list --workflow uptime.yml`), then the SiteDown row |
 | SiteErrors | over 5 % of requests fail | dashboard for the page, then `level=ERROR` in the site log |
+| NobodyFollowed | players want to be followed and no Lichess connection is open for 10 minutes | search the site log for `follow interrupted` and `follower not running` |
 | ImportsStuck | no import progress for 15 minutes | search the site log for `import`; a restart queues them again |
 | TrackerDown | Prometheus cannot reach the tracker | read the `live/tracker` log |
 | TrackerLagUnknown | lag not measured for a minute | tracker log `consumer lag sample missed`; are Postgres and Kafka up? |

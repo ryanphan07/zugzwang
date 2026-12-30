@@ -837,3 +837,88 @@ Decision: the main binary gets a `signups` command that prints what `go run ./cm
 Alternative: build a second binary into the image; use Config.DatabaseURL with its local default; a fourth-plus label on zugzwang_tracker_outcomes_total.
 Why: the image holds one binary. A default address would let an unset variable read the wrong database without saying so. A player leaving is not an outcome of a game, and a separate series keeps it apart from rejected messages.
 Tradeoff: on a laptop the new command reads .env, so it reads whatever database .env names.
+
+## D132 — 2026-12-24 — The live host is on, and every apply ends by checking the site from outside
+Decision: `live_host_enabled` defaults to true in infra/main/host.tf. After `terraform apply`, the apply job runs scripts/live-after-apply.sh: with no `live_site_url` output it does nothing; otherwise it waits up to 15 minutes for /healthz, runs scripts/live-check.sh, writes the address to the job summary and fails the job, naming a runbook section, if either fails.
+Alternative: a repository variable or a tfvars file for the switch; a check run by hand only; a separate scheduled workflow.
+Why: the default is the one place the project keeps such switches, so CI's plan and apply see the same value. A green run then means the site answers, not only that AWS accepted the resources. The check runs on every apply while the host is on, so a deploy that breaks the site turns its run red.
+Tradeoff: a red run here leaves the resources in place and billed. The check signs nobody in, so it cannot see a broken sign-in past the redirect. Host costs start at the merge's approved apply.
+
+## D133 — 2026-12-27 — 30 days of measurements on the live host, and an hourly check from GitHub
+Decision: Prometheus keeps 30 days instead of 7 (supersedes that number in D125); the 850 MB limit stays. `.github/workflows/uptime.yml` runs `scripts/live-uptime.sh` against the CloudFront address at minute 17 of each hour: `/healthz` says `ok` and `/` answers 200 with "Zugzwang", at most two tries, nothing else requested.
+Alternative: a larger size limit; CloudWatch synthetics or an outside monitoring service; running scripts/live-check.sh, which opens /auth/login and would count a sign-in started.
+Why: the numbers planned for two weeks live would be deleted after 7 days, and nothing outside the host looked at the site between deploys. A public repository's standard runners are free.
+Tradeoff: if 30 days do not fit in 850 MB, the oldest go first. GitHub starts scheduled runs late, sometimes skips one and turns schedules off after 60 days without repository activity, so this is not a continuous measurement and gives no uptime percentage.
+
+## D134 — 2026-12-27 — The site's Lichess imports use the player's own token
+Decision:
+- `sources.Client.GetAuthorized` is `GetAccept` plus `Authorization: Bearer`, with the same slot, User-Agent and 429 pause. The importer reads and opens the player's token once per Lichess import and sends it with the export requests only, never to Chess.com. No new scope (D79).
+- A token that is missing or cannot be read or opened leaves the import anonymous. A 401 or 403 drops it for the rest of that import and asks for the same slice again anonymously, with one warning. The importer never turns following off (D91).
+- A waiting import's status counts the running import and those queued earlier, and the profile page says how many.
+- "import finished" ends with `authorized=true|false`: whether the token was still in use at the end.
+- The slice stays at 300 games (D100). Adds to D79 and D100. D90's follower exports stay anonymous.
+Alternative: a second request slot or importing two players in turns, which D2 or a larger change rules out; a bigger slice.
+Why: Lichess's documentation for `GET /api/games/user/{username}` (read 2026-12-27) gives 25 games a second anonymous, 30 with a token and 60 to a player downloading their own games; the effective rate may be lower. One player at a time, so a faster download shortens everyone's wait.
+Tradeoff: the token now leaves with more requests. A second sign-in revokes the token a running import holds, so that import finishes at the anonymous rate. The owner's Chess.com import is no faster.
+
+## D135 — 2026-12-28 — The example page has its own template
+Decision: /example is public, built once at start from an invented session and invented profile cells, through `coach.Summarize` and `section.fill`, with its own template. A test keeps the sentences it shares with the session and profile pages equal.
+Alternative: reuse profile.html and session.html with conditions around their buttons.
+Why: the two signed-in pages and `render` stay untouched.
+Tradeoff: repeated markup; a new sentence on a signed-in page does not reach the example by itself.
+
+## D136 — 2026-12-28 — The site allows its own images, and pages carry link-preview tags
+Decision: the content policy adds `img-src 'self'` for the tab icon. Every page has the same description and preview picture; the picture's full address comes from a `baseURL` template function set in `New`.
+Alternative: no icon; a per-page description.
+Why: a shared link needs a full picture address, and no tag may hold anything about a player.
+Tradeoff: the preview picture is a fixed screenshot of /example and goes stale if that page changes.
+
+## D137 — 2026-12-28 — Month cells of the findings are marked so they do not wrap
+Decision: `findingsHTML` wraps a table cell that holds only YYYY-MM in a `nowrap` span.
+Alternative: CSS alone, which cannot select a cell by its content and would have to stop whole columns of words from wrapping; a change to internal/markdown.
+Why: a browser breaks "2026-10" after the hyphen on a phone.
+Tradeoff: one more pass over the converted HTML.
+
+## D138 — 2026-12-28 — The wait before Kafka is measured in the site, apart from the tracker's
+Decision:
+- The site times each game from the moment its "game finished" event is read to Kafka accepting it (`zugzwang_site_game_send_seconds`). The tracker goes on timing from Kafka to the commit. Kafka messages, headers and timestamps do not change.
+- Games found by catching up are counted (`zugzwang_site_games_sent_total{how="catchup"}`), not timed: Lichess's event has no end time and nobody knows how long they waited.
+- `follow.Metrics` lives in `siteFollower` for the life of the process.
+- `NobodyFollowed` fires after 10 minutes with `zugzwang_site_players_following > 0` and no open stream.
+- `player.send` remembers the games as soon as Kafka has them, before the mark moves, so a failed mark update does not count them twice. The mark is still moved only after the send.
+Alternative: put the event's arrival time in the Kafka message and time the whole path in the tracker.
+Why: no change to the message, and two parts show where the time goes.
+Tradeoff: there is no single percentile for the sum. A game whose fetch or send fails after its event arrives by catching up, so the histogram leaves out the slowest cases. The alarm sees only open connections: exports that fail while the stream opens may not fire it, and it is silent while the database does not answer.
+
+## D139 — 2026-12-28 — Live numbers are read by one read-only command sent to the host
+Decision:
+- `make live-numbers PROFILE=<p>` (scripts/live-numbers.sh) sends one shell script to the instance tagged zz-live with `aws ssm send-command` (AWS-RunShellScript) and formats the answer on the laptop.
+- Counters are counted as `sum(sum_over_time(clamp_min(X - X offset 5m, 0)[<n>d:5m]))` and labelled "at least". Speeds are "x of y within z seconds" from histogram bounds.
+- A series without data prints "no data: <metric>" instead of a row. "alarms that fired: none recorded" is printed when `up` has samples and `ALERTS` has no firing series.
+- The postgres counts come from one REPEATABLE READ, READ ONLY transaction and are all there is at the time of the run.
+Alternative: a port forward and hand-written queries (needs the Session Manager plugin); `increase()` and `histogram_quantile()` (they estimate).
+Why: METRICS.md takes no estimates, and Run Command needs only the AWS CLI on the laptop.
+Tradeoff: never run against the host. Growth around a restart and a new series' first count are lost, so a single 5xx can show as 0. Prometheus keeps 30 days (D133), so traffic rows cover at most that; the script's printed limits still say 7.
+
+## D140 — 2026-12-28 — Imports take turns, one slice each
+Decision:
+- The one worker gives the first import in line one turn and puts it at the back until it is finished. A turn is one slice of a Lichess history (D100) or a whole Chess.com import; the owner's two sites take separate turns. The turn that finds no more games also computes and saves the profile. A slice whose token Lichess refuses is asked for again in the same turn.
+- What a started import needs for its next turn is kept in its job: the site, where the next slice starts, the token, the counters and the errors. There is no goroutine per player. The line is a slice guarded by the importer's mutex, with a wake-up channel of capacity 1.
+- A new import is refused when 100 are in line, as before. A started one always goes back in line.
+- The 2-hour limit counts a player's own turns only. "import finished" and "import failed" give that time as `duration`, and the time between turns as `waited`.
+- Between turns a started import stays Running, and its step ends in "taking turns with other players". `zugzwang_site_imports_running` counts every started import, so it can be more than 1.
+- Changes D79's "one player at a time". Requests stay one at a time (D2).
+Alternative: finish one player before the next (before this change); a second worker, which D2 rules out; the shortest history first, which needs a request to learn the size; a channel as the line, whose only reader would deadlock putting a job back into a full one.
+Why: a short history no longer waits for a long one.
+Tradeoff: a long import takes longer while others wait, and two equally long ones both finish late. More imports are started but unfinished at any moment, so a restart counts an attempt for more of them (D105 gives up after 3). An opened token stays in memory until its import ends, which is now later.
+
+## D141 — 2026-12-28 — An idle player gives up their follow place when someone waits
+Decision: adds to D89; the limit of 20 stays.
+- Active means the follower sent a new game of the player's, or their session page asked for their state (it reloads every 15 s). No table and no request to Lichess.
+- A holder is idle after one hour without either, counted from getting the place at the earliest. That is twice the gap that ends a session.
+- Places move only while someone waits. The one idle longest gives up first and joins the end of the line, and gets no place back in the same round.
+- Among those waiting, whoever looked at their page in the last 2 minutes comes first, then the longest waiting.
+- All of it is in memory: after a restart everyone has a fresh hour.
+Alternative: more than 20 connections; first come, first served for good (before this change); a stored last visit.
+Why: the limit protects Lichess and stays, so the places should go to people who use them.
+Tradeoff: a player who played elsewhere for an hour may have to wait for a place, and their games then arrive late. A session page left open in a tab keeps its place. When more players want following than there are places and many are away, those away trade places: one who gave up a place is waiting again from the next round (30 s) and takes another idle holder's, so about once an hour each such place reopens a stream and exports.

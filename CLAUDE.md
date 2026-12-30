@@ -14,7 +14,7 @@ Context is cleared after every session. Anything not written into the repo is lo
 
 ## Current phase
 Z2 (AWS, the full-month finding and engine checks) is done (docs/findings.md). Z1 (parser, analysis plan, local PySpark, history readers) is done. Z2-S1 adds Terraform under infra/ (D37-D39): infra/bootstrap is applied once by Ryan; infra/main is planned on PRs and applied by CI after Ryan approves the aws-apply environment. The AWS rules below apply from now on.
-Z3 has started, local only: sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), the Kafka stream, tracker and Lichess follower, and the session coach page (Z3-S2, D84).
+Z3 is built and the live host is on by default (`live_host_enabled`, D132): sign-in with Lichess, Postgres and profile pages (Z3-S1, D78-D80), the Kafka stream, tracker and Lichess follower, and the session coach page (Z3-S2, D84).
 Later phases (docs/plan.md): Z2 AWS, the full-month finding and engine checks on Lambda; Z3 the live lane (sign-in, Kafka, session coach); Z4 load tests, launch and write-up.
 Not in scope: nudges (D84), any frontend beyond Go templates (D12). Stockfish is in scope from Z2-S4a (D58).
 
@@ -71,6 +71,7 @@ cd infra/main && terraform init -backend=false -lockfile=readonly && terraform t
 make play-check      # starts serve and tracker, watches three real games go through and stops what it started (Ryan only: he signs in and plays) (D112)
 bash monitoring/check.sh   # promtool on Prometheus's config, the alarms and their tests, amtool on Alertmanager's config (needs Docker; CI runs it)
 make live-prepare PROFILE=<name> [DRY_RUN=1]   # Ryan's terminal only, never a session's (D129)
+make live-numbers PROFILE=<name>   # Ryan's terminal only, never a session's: METRICS.md rows from the live host into data/live-numbers/ (D139)
 make live-check URL=https://<address>   # looks at the live site; signs nobody in
 make live-rebuild-check   # the live containers and a restore from a copy of the repo, no AWS
 make restore-drill   # invented players, dumped as the backup task dumps them, restored into a second compose database and compared (CI runs it in the Go job)
