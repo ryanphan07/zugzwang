@@ -4,6 +4,8 @@ Zugzwang tests whether chess players tilt, using Lichess's open game database, a
 
 **Live site: <https://d24gjcttqudwez.cloudfront.net>**
 
+No Lichess account? [See an example with an invented player](https://d24gjcttqudwez.cloudfront.net/example).
+
 Zugzwang is not affiliated with Chess.com or Lichess.
 
 ![The session page after three losses in a row, showing the actual score next to the score the ratings predicted](docs/img/session.png)

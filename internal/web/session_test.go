@@ -138,7 +138,7 @@ func TestSessionPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	want := "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+	want := "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 	if got := resp.Header.Get("Content-Security-Policy"); got != want {
 		t.Errorf("Content-Security-Policy = %q", got)
 	}
