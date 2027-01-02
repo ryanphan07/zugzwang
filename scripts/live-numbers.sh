@@ -78,6 +78,8 @@ q up_ok "sum(sum_over_time(up{job=\"site\"}[${days}d]))"
 q up_made "sum(count_over_time(up{job=\"site\"}[${days}d]))"
 grown requests 'zugzwang_site_requests_total{page!="GET /healthz"}'
 grown errors 'zugzwang_site_requests_total{page!="GET /healthz",status=~"5.."}'
+# The growth misses a new series' first count, so one 5xx could show as none.
+q errors_peak "sum(max_over_time(zugzwang_site_requests_total{page!=\"GET /healthz\",status=~\"5..\"}[${days}d]))"
 grown pages "${took}_count{$pages}"
 grown pages_fast "${took}_bucket{le=\"0.25\",$pages}"
 grown sent "${send}_count"
@@ -165,7 +167,7 @@ for line in json.load(open(answer_file))["StandardOutputContent"].splitlines():
     elif kind == "db":
         db = [int(v) for v in rest.split("|")]
 
-names = "first last up_ok up_made requests errors pages pages_fast sent sent_10 sent_30 caught delay alarms".split()
+names = "first last up_ok up_made requests errors errors_peak pages pages_fast sent sent_10 sent_30 caught delay alarms".split()
 if any(n not in answers for n in names) or db is None or len(db) != 5:
     sys.exit("STOP: the host's answer is incomplete")
 
@@ -214,7 +216,11 @@ def of(part, whole, suffix="", bound="at least "):
 
 row("site scrapes answered, of those made", of("up_ok", "up_made", bound=""))
 row("requests, without GET /healthz", at_least("requests"))
-row("requests answered with a 5xx, without GET /healthz", at_least("errors"))
+# Both are lower bounds: a series never exceeds its true total. Neither has a
+# value when no 5xx was ever counted, which only a scraped site can say.
+found = [v for v in (value("errors"), value("errors_peak")) if v is not None]
+row("requests answered with a 5xx, without GET /healthz",
+    "at least " + number(max(found)) if found else None if first is None else "none recorded")
 row("pages answered within 0.25 s (without /healthz and the sign-in callback)", of("pages_fast", "pages", " within 0.25 seconds"))
 row("games sent after a finished-game event", at_least("sent"))
 row("games in Kafka within 10 s of their event", of("sent_10", "sent", " within 10 seconds"))
@@ -245,6 +251,9 @@ print("- Requests include robots.")
 print("- Players who deleted their data are missing from accounts and games.")
 print("- Prometheus keeps 30 days or up to 850 MB (D133): the rows from it cover only the retained period they name, not the whole time live.")
 print("- \"at least\": growth around a restart, and the first count of a new series, is lost.")
+print('- "games found by catching up" can be too high for any period from before the fix to its count was deployed: '
+      "take that row from scripts/live-numbers.sh <profile> <days since the deploy>.")
+print("- The 5xx row can include errors from just before a short period.")
 print("- Sign-ins, accounts and games are all there is at the time of the run, not only the period's.")
 print("- The commit is this clone's HEAD, which may not be what the host runs.")
 print()
