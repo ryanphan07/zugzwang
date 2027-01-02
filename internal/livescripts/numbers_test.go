@@ -47,9 +47,15 @@ var (
 // hostAnswer is what the host prints; a query named in without has no series.
 func hostAnswer(t *testing.T, status string, without ...string) string {
 	t.Helper()
+	return hostAnswerWith(t, status, nil, without...)
+}
+
+// hostAnswerWith is hostAnswer with some queries' values replaced.
+func hostAnswerWith(t *testing.T, status string, replace map[string]string, without ...string) string {
+	t.Helper()
 	values := []struct{ name, value string }{
 		{"first", fmt.Sprint(firstSample.Unix())}, {"last", fmt.Sprint(lastSample.Unix())},
-		{"up_ok", "40000"}, {"up_made", "40320"}, {"requests", "900"}, {"errors", "3"},
+		{"up_ok", "40000"}, {"up_made", "40320"}, {"requests", "900"}, {"errors", "3"}, {"errors_peak", "2"},
 		{"pages", "500"}, {"pages_fast", "480"}, {"sent", "70"}, {"sent_10", "60"}, {"sent_30", "69"},
 		{"caught", "0"}, {"delay", "1.2345"},
 	}
@@ -59,6 +65,9 @@ func hostAnswer(t *testing.T, status string, without ...string) string {
 	}
 	var out strings.Builder
 	for _, v := range values {
+		if r, ok := replace[v.name]; ok {
+			v.value = r
+		}
 		result := ""
 		if !skip[v.name] {
 			result = `{"metric":{},"value":[1,"` + v.value + `"]}`
@@ -143,6 +152,7 @@ func TestLiveNumbersRows(t *testing.T) {
 	}
 	wantAll(t, out,
 		"include Ryan's own account", "include robots", "deleted their data",
+		`"games found by catching up" can be too high`, "errors from just before a short period",
 		"Prometheus keeps 30 days or up to 850 MB (D133)",
 		row("site scrapes answered, of those made", "40000 of 40320"),
 		row("requests, without GET /healthz", "at least 900"),
@@ -172,33 +182,61 @@ func TestLiveNumbersRows(t *testing.T) {
 	if err := json.Unmarshal([]byte(w.get("params.json")), &params); err != nil || len(params.Commands) != 1 {
 		t.Fatalf("parameters: %v %q", err, w.get("params.json"))
 	}
-	wantAll(t, params.Commands[0], "days=30\n", "READ ONLY", `page!="GET /healthz"`)
+	wantAll(t, params.Commands[0], "days=30\n", "READ ONLY", `page!="GET /healthz"`,
+		`q errors_peak "sum(max_over_time(zugzwang_site_requests_total{page!=\"GET /healthz\",status=~\"5..\"}[${days}d]))"`)
 }
 
 func TestLiveNumbersMissingSeries(t *testing.T) {
 	w := numbersWorld(t)
-	w.set("answer.json", hostAnswer(t, "Success", "errors", "delay", "sent", "sent_10", "sent_30", "alarms"))
+	w.set("answer.json", hostAnswer(t, "Success", "errors", "errors_peak", "delay", "sent", "sent_10", "sent_30", "alarms"))
 	out, err := w.numbers("personal", "7")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	wantAll(t, out,
-		"no data: requests answered with a 5xx", "no data: tracker's largest delay",
+		"| Live: requests answered with a 5xx, without GET /healthz | none recorded |", "no data: tracker's largest delay",
 		"no data: games sent after a finished-game event", "no data: games in Kafka within 10 s",
 		"| Live: alarms that fired | none recorded |")
-	for _, not := range []string{"| Live: requests answered with a 5xx", "| Live: tracker", "| Live: games in Kafka"} {
+	for _, not := range []string{"no data: requests answered with a 5xx", "| Live: tracker", "| Live: games in Kafka"} {
 		if strings.Contains(out, not) {
 			t.Errorf("a row without data: %q:\n%s", not, out)
 		}
 	}
 
 	// Prometheus without a single sample: nothing from it is claimed.
-	w.set("answer.json", hostAnswer(t, "Success", "first", "last", "up_ok", "up_made", "alarms"))
+	w.set("answer.json", hostAnswer(t, "Success", "first", "last", "up_ok", "up_made", "errors", "errors_peak", "alarms"))
 	out, err = w.numbers("personal")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	wantAll(t, out, "no data: site scrapes answered", "no data: alarms that fired", "no Prometheus samples in the last 30 days")
+	wantAll(t, out, "no data: requests answered with a 5xx", "no data: site scrapes answered", "no data: alarms that fired", "no Prometheus samples in the last 30 days")
+}
+
+// The 5xx row takes the larger of the growth and the peak.
+func TestLiveNumbersServerErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		replace map[string]string
+		without []string
+		want    string
+	}{
+		{"the growth is larger", nil, nil, "at least 3"},
+		{"the peak is larger", map[string]string{"errors_peak": "8"}, nil, "at least 8"},
+		{"a new series' only error", map[string]string{"errors": "0", "errors_peak": "1"}, nil, "at least 1"},
+		{"only the growth", nil, []string{"errors_peak"}, "at least 3"},
+		{"only the peak", nil, []string{"errors"}, "at least 2"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			w := numbersWorld(t)
+			w.set("answer.json", hostAnswerWith(t, "Success", tc.replace, tc.without...))
+			out, err := w.numbers("personal")
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			wantAll(t, out, "| Live: requests answered with a 5xx, without GET /healthz | "+tc.want+" |")
+		})
+	}
 }
 
 func TestLiveNumbersWithoutOutsideChecks(t *testing.T) {

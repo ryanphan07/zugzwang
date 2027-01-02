@@ -711,6 +711,37 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
+// A restarted follower gets the game at the mark back and does not count it
+// again; a game that ended while none was running is counted once.
+func TestCatchUpCountAfterRestart(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.signIn("zzfx_alice")
+	m := &follow.Metrics{}
+	shared := func(o *follow.Options) { o.Metrics = m }
+
+	stop := w.run(shared)
+	w.ready("zzfx_alice", 1)
+	w.finishGame("zzfx_alice", "game0001", noon)
+	w.logged(`msg="games sent"`, 1)
+	stop()
+
+	stop = w.run(shared)
+	w.logged(`msg="games sent"`, 2) // the export, which holds only the game at the mark
+	stop()
+	if got := m.Counts().CatchUp; got != 0 {
+		t.Errorf("after a restart with nothing new: CatchUp = %d, want 0", got)
+	}
+
+	w.lichess.add(game{id: "game0002", white: "zzfx_oak", black: "zzfx_alice", at: noon.Add(5 * time.Minute)})
+	stop = w.run(shared)
+	w.logged(`msg="games sent"`, 3)
+	stop()
+	if got := m.Counts().CatchUp; got != 1 {
+		t.Errorf("after a game ended while stopped: CatchUp = %d, want 1", got)
+	}
+}
+
 // Nothing is lost when Kafka takes none of the games being caught up: the mark
 // stays, so a later follower exports them all again.
 func TestSendFailsWhileCatchingUp(t *testing.T) {

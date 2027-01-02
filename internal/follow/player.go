@@ -173,15 +173,31 @@ func (p *player) refuse(ctx context.Context, sealed []byte) error {
 // error, so the next connection goes on from there.
 func (p *player) closeGap(ctx context.Context, since time.Time) error {
 	rows, _, err := p.fetch(ctx, history.LichessSinceURL(p.f.opts.BaseURL, p.user, since), 0)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			if serr := p.send(ctx, rows, p.f.opts.Metrics.caughtUp); serr != nil {
-				return serr
-			}
-		}
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("export missed games: %w", err)
 	}
-	return p.send(ctx, rows, p.f.opts.Metrics.caughtUp)
+	// Counted before send, which remembers the games.
+	fresh := p.fresh(rows, since)
+	if serr := p.send(ctx, rows, func(int) { p.f.opts.Metrics.caughtUp(fresh) }); serr != nil {
+		return serr
+	}
+	if err != nil {
+		return fmt.Errorf("export missed games: %w", err)
+	}
+	return nil
+}
+
+// fresh counts the player's games that started after since and have not been
+// sent. The game at the mark is not one: after a restart sent is empty, and it
+// was counted before. Another game from the mark's second is missed, so the count
+// stays a lower bound.
+func (p *player) fresh(rows []features.Row, since time.Time) (games int) {
+	for _, r := range rows {
+		if r.PlayerKey == p.key && r.UTCStart.After(since) && !p.sent[r.GameID] {
+			games++
+		}
+	}
+	return games
 }
 
 // game fetches one finished game and sends it. A variant, a game against a bot
